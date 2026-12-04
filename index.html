@@ -1543,8 +1543,19 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       render();
     }, onErr));
     S.unsub.push(S.store.onDoc('sessions/' + sid + '/live/hand', onHand, onErr));
-    S.unsub.push(S.store.onQuery('sessions/' + sid + '/hands', { orderBy: 'no', dir: 'desc', limit: 60 }, (rows) => { S.history = rows; render(); }, onErr));
-    S.unsub.push(S.store.onQuery('sessions/' + sid + '/chat', { orderBy: 'ts', dir: 'desc', limit: 50 }, (rows) => { S.chat = rows.reverse(); render(); }, onErr));
+    S.histUnsub = null;
+    if (S.tab === 'hands') watchHistory(true);
+    S.unsub.push(S.store.onQuery('sessions/' + sid + '/chat', { orderBy: 'ts', dir: 'desc', limit: 30 }, (rows) => { S.chat = rows.reverse(); render(); }, onErr));
+  }
+  // Reads are counted by Firebase's free daily limit, so heavy lists load only when someone looks at them.
+  function watchHistory(on) {
+    if (on && !S.histUnsub && S.sid) {
+      S.histUnsub = S.store.onQuery('sessions/' + S.sid + '/hands', { orderBy: 'no', dir: 'desc', limit: 60 }, (rows) => { S.history = rows; render(); }, onErr);
+    } else if (!on && S.histUnsub) { try { S.histUnsub(); } catch (e) {} S.histUnsub = null; }
+  }
+  function watchNights(on) {
+    if (on && !S.nightsUnsub) subscribeNights();
+    else if (!on && S.nightsUnsub) { try { S.nightsUnsub(); } catch (e) {} S.nightsUnsub = null; }
   }
   function onHand(d, fromPoll) {
       if (!fromPoll) S.lastLive = Date.now();
@@ -2221,7 +2232,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       case 'mic': toggleMic(); return; // must run synchronously in the click
       case 'sound': soundOn = !soundOn; try { localStorage.setItem('poker-sound', soundOn ? 'on' : 'off'); } catch (e) {} toast(soundOn ? 'Turn alerts on 🔊' : 'Turn alerts muted (vibration only)'); if (soundOn) { unlockAudio(); beep(); } render(); return;
       case 'rec': return run(toggleRecord);
-      case 'tab': S.tab = v; render(); window.scrollTo(0, 0); return;
+      case 'tab': S.tab = v; watchHistory(v === 'hands'); watchNights(v === 'hands' && S.ui.handsTab === 'past'); render(); window.scrollTo(0, 0); return;
       case 'startNight': return run(startNight);
       case 'newMode': S.ui.newMode = v; render(); return;
       case 'join': return run(requestJoin);
@@ -2288,7 +2299,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
         if (S.nightsLimit < S.ui.pastShow + 2) { S.nightsLimit = S.ui.pastShow + 11; subscribeNights(); }
         render(); return;
       }
-      case 'handsTab': S.ui.handsTab = v; if (v === 'tonight') openNight(null); else render(); return;
+      case 'handsTab': S.ui.handsTab = v; watchNights(v === 'past'); if (v === 'tonight') openNight(null); else render(); return;
     }
   });
 
@@ -2316,6 +2327,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     S.store.onDoc('config/main', (c) => {
       S.config = c;
       const sid = c && c.activeSessionId;
+      watchNights(!sid || (S.tab === 'hands' && S.ui.handsTab === 'past'));
       if (sid !== S.sid) {
         const ended = S.sid;
         if (sid && !ended && S.cfgSeen) S.announceNight = sid; // started while this page was open
@@ -2325,7 +2337,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       else render();
       S.cfgSeen = true;
     }, onErr);
-    subscribeNights();
+    // nights list is loaded by the config handler only when needed
     render();
   })();
 })();
