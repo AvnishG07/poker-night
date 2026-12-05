@@ -1377,8 +1377,22 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
   function finalRows(s, ids, ender) {
     const rows = E.ledger(s, ids);
     const forfeits = [];
-    const early = (p) => (s.players[p] && s.players[p].earlyProfit) ||
-      (p === ender && (s.appliedHand || 0) < minHands(activeCount(s)));
+    const early = (p) => {
+      const pl = s.players[p];
+      if (!pl) return false;
+      if (pl.earlyProfit) return true;
+      if (pl.left && pl.leftAtHand != null) {
+        // nights played before this rule existed: work it out from when they left
+        const atTable = ids.filter((q) => !s.players[q].left || (s.players[q].leftAtHand || 0) >= pl.leftAtHand).length;
+        const logged = (s.moneyLog || []).filter((e) => (e.t === 'left' || e.t === 'removed') && e.p === p).pop();
+        if (pl.leftAtHand < minHands(atTable) && (!logged || logged.net > 0)) return true;
+      }
+      if (p === ender) {
+        const atEnd = ids.filter((q) => !s.players[q].left).length;
+        return (s.appliedHand || 0) < minHands(atEnd);
+      }
+      return false;
+    };
     let surplus = 0;
     for (const p of ids) {
       if (rows[p].net > 0 && early(p)) { forfeits.push({ from: p, amt: rows[p].net }); surplus += rows[p].net; rows[p].forfeit = rows[p].net; rows[p].net = 0; }
@@ -1414,7 +1428,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     await mutateSession((s) => {
       if (voided && (s.appliedHand || 0) < voided) { s.appliedHand = voided; logEntry(s, { t: 'void', no: voided }); }
       const { rows, forfeits } = finalRows(s, ids, isPlayer() ? S.me.id : null);
-      s.final = { rows, pays: E.settleUp(rows), forfeits, at: Date.now() };
+      s.final = { rows, pays: E.settleUp(rows), forfeits, forfeitChecked: true, at: Date.now() };
       s.status = 'closed'; s.endedBy = S.me.id;
     });
     await mutate('config/main', (c) => ({ ...(c || {}), activeSessionId: null }));
@@ -2146,6 +2160,12 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
         h += `<div class="card"><h3>Final result</h3>${finalTable(n.final.rows, n.players)}
           <div style="margin-top:10px">${n.final.pays.length ? n.final.pays.map((p) => `<div class="li small"><div class="grow">${esc(pname(p.from))} pays <b>${esc(pname(p.to))}</b></div><div class="num">${rs(p.amt)}</div></div>`).join('') : '<div class="small mute">Everyone was square</div>'}</div></div>`;
       }
+      if (n.final && !n.final.forfeitChecked && (n.adminId === S.me.id || S.store.isOwner)) {
+        h += `<button class="btn gold full" style="margin:6px 0" data-act="recheckNight" data-v="${esc(n.id)}">Re-check this night with the early-leaver rule</button>`;
+      }
+      if (n.final && n.final.forfeits && n.final.forfeits.length) {
+        h += `<div class="card small">${n.final.forfeits.map((f) => `↪️ ${esc(pname(f.from))} left early in profit — ${rs(f.amt)} moved to ${esc(pname(f.to))}`).join('<br>')}</div>`;
+      }
       h += `<div class="card"><h3>Hand by hand</h3>${S.pastHands == null ? '<div class="empty">Loading…</div>' : S.pastHands.length ? `<div class="list">${handRows(S.pastHands, pname)}</div>` : '<div class="small mute">No hands were played</div>'}</div>`;
       return h;
     }
@@ -2204,7 +2224,18 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     const amtPicker = () => `<div class="raiseto" style="margin:10px 0"><div class="v">${rs(S.ui.amt)}</div><button class="btn sm" data-act="amt" data-v="clear">Reset</button></div>
       <div class="row wrapr">${[100, 500, 1000, 2000, 5000].map((a) => `<button class="btn sm" data-act="amt" data-v="${a}">+${a}</button>`).join('')}</div>
       <div class="chips">${E.CHIPS.slice().reverse().map((c) => `<button class="chip c${c}" data-act="amt" data-v="${c}"><span>+${c}</span></button>`).join('')}</div>`;
-    if (m.type === 'remove') {
+    if (m.type === 'recheck') {
+      const n = S.nights.find((x) => x.id === m.pid);
+      const ids = n.order.filter((p) => n.players[p]);
+      const { rows, forfeits } = finalRows(n, ids, n.players[n.endedBy] ? n.endedBy : null);
+      const pname = (p) => (n.players[p] && n.players[p].name) || 'Player';
+      const changes = ids.filter((p) => (n.final.rows[p] ? n.final.rows[p].net : 0) !== rows[p].net);
+      inner = `<h2>Re-check "${esc(n.name)}"</h2>` + (forfeits.length
+        ? `<div class="small" style="margin:8px 0">${forfeits.map((f) => `${esc(pname(f.from))} left early in profit → <b>${rs(f.amt)}</b> goes to <b>${esc(pname(f.to))}</b> (lost the most)`).join('<br>')}</div>
+           <table class="t"><tr><th>Player</th><th>Before</th><th>After</th></tr>${changes.map((p) => `<tr><td>${esc(pname(p))}</td><td>${sgn(n.final.rows[p].net)}</td><td><b>${sgn(rows[p].net)}</b></td></tr>`).join('')}</table>
+           <button class="btn gold full" style="margin-top:12px" data-act="doRecheck" data-v="${esc(n.id)}">Save the corrected result</button>`
+        : `<div style="margin:10px 0">Nobody left early in profit — this night's result stays the same.</div><button class="btn full" data-act="doRecheck" data-v="${esc(n.id)}">OK, mark as checked</button>`);
+    } else if (m.type === 'remove') {
       const inHand = handLive() && S.hand.seats.includes(m.pid) && !S.hand.folded[m.pid];
       inner = `<h2>Remove ${esc(nm(m.pid))} from the night?</h2><div class="small mute" style="margin-bottom:12px">They won't be dealt any more hands. Their chips and loans stay in tonight's settlement.${inHand ? ' <b>They are in the current hand and will fold now</b> — chips already in the pot stay there.' : ''} This can't be undone.</div>
         <button class="btn red full" data-act="doRemove" data-v="${esc(m.pid)}">Yes, remove</button>`;
@@ -2314,6 +2345,16 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       }
       case 'repay': return run(() => lend(el.dataset.from, el.dataset.to, Number(v), 'repay'));
       case 'modal': S.ui.modal = { type: el.dataset.m, pid: v }; S.ui.amt = 0; render(); return;
+      case 'recheckNight': S.ui.modal = { type: 'recheck', pid: v }; render(); return;
+      case 'doRecheck': return run(async () => {
+        await mutate('sessions/' + v, (n) => {
+          if (!n || !n.final) return false;
+          const ids = n.order.filter((p) => n.players[p]);
+          const { rows, forfeits } = finalRows(n, ids, n.players[n.endedBy] ? n.endedBy : null);
+          n.final = { ...n.final, rows, forfeits, pays: E.settleUp(rows), forfeitChecked: true, recheckedAt: Date.now() };
+        });
+        S.ui.modal = null; toast('Night result updated'); render();
+      });
       case 'doRemove': return run(async () => { await removePlayer(v); S.ui.modal = null; render(); });
       case 'doLeave': return run(async () => { await leaveTable(v); S.ui.modal = null; render(); });
       case 'closeModal': S.ui.modal = null; render(); return;
