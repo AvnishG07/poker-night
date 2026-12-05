@@ -217,6 +217,7 @@
     if (handLive() && S.hand.seats.includes(pid) && !S.hand.folded[pid]) throw new Error('Fold or finish this hand first, then leave');
     await mutateSession((s) => {
       s.players[pid].left = true; s.players[pid].out = true; s.players[pid].leftAtHand = s.appliedHand || 0;
+      if (c.net > 0 && (s.appliedHand || 0) < c.need) s.players[pid].earlyProfit = true;
       logEntry(s, { t: 'left', p: pid, net: c.net });
     });
     toast(nm(pid) + ' left the table');
@@ -229,8 +230,10 @@
         .catch((e) => { if (e.message !== 'skip') throw e; });
     }
     const net = E.ledger(S.session, [pid])[pid].net;
+    const need = minHands(activeCount(S.session));
     await mutateSession((s) => {
       if (!s.players[pid]) return false;
+      if (net > 0 && (s.appliedHand || 0) < need) s.players[pid].earlyProfit = true;
       s.players[pid].left = true; s.players[pid].out = true; s.players[pid].leftAtHand = s.appliedHand || 0; s.players[pid].removed = true;
       if (s.requests) delete s.requests[pid];
       logEntry(s, { t: 'removed', p: pid, net });
@@ -468,6 +471,32 @@
     return null;
   }
 
+  /**
+   * Final result with the early-leaver rule: anyone who left (or ended the night) while in profit
+   * before the minimum hands gives up that profit; it goes to the player who lost the most.
+   */
+  function finalRows(s, ids, ender) {
+    const rows = E.ledger(s, ids);
+    const forfeits = [];
+    const early = (p) => (s.players[p] && s.players[p].earlyProfit) ||
+      (p === ender && (s.appliedHand || 0) < minHands(activeCount(s)));
+    let surplus = 0;
+    for (const p of ids) {
+      if (rows[p].net > 0 && early(p)) { forfeits.push({ from: p, amt: rows[p].net }); surplus += rows[p].net; rows[p].forfeit = rows[p].net; rows[p].net = 0; }
+    }
+    if (surplus > 0) {
+      const losers = ids.filter((p) => !rows[p].forfeit && rows[p].net < 0).sort((a, b) => rows[a].net - rows[b].net);
+      if (losers.length) {
+        const to = losers[0];
+        rows[to].bonus = surplus; rows[to].net += surplus;
+        forfeits.forEach((f) => (f.to = to));
+      } else { // nobody lost: nothing to move
+        for (const f of forfeits) { rows[f.from].net += f.amt; delete rows[f.from].forfeit; }
+        forfeits.length = 0;
+      }
+    }
+    return { rows, forfeits };
+  }
   async function endNight() {
     if (!isAdmin() && isPlayer() && !leaveCheck(S.me.id).ok) return;
     // A hand in progress is cancelled: everyone gets back what they put in (dabba included).
@@ -485,8 +514,8 @@
     const ids = pids();
     await mutateSession((s) => {
       if (voided && (s.appliedHand || 0) < voided) { s.appliedHand = voided; logEntry(s, { t: 'void', no: voided }); }
-      const rows = E.ledger(s, ids);
-      s.final = { rows, pays: E.settleUp(rows), at: Date.now() };
+      const { rows, forfeits } = finalRows(s, ids, isPlayer() ? S.me.id : null);
+      s.final = { rows, pays: E.settleUp(rows), forfeits, at: Date.now() };
       s.status = 'closed'; s.endedBy = S.me.id;
     });
     await mutate('config/main', (c) => ({ ...(c || {}), activeSessionId: null }));
@@ -1255,12 +1284,12 @@
   function finalTable(rows, players) {
     const name = (p) => (players && players[p] && players[p].name) || nm(p);
     return `<table class="t"><tr><th>Player</th><th>Chips</th><th>Bank</th><th>Loans</th><th>Net</th></tr>${Object.entries(rows).map(([p, r]) =>
-      `<tr><td>${esc(name(p))}</td><td>${rs(r.stack)}</td><td>−${rs(r.issued)}</td><td>${sgn(r.lent - r.borrowed)}</td><td class="${r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : ''}"><b>${sgn(r.net)}</b></td></tr>`).join('')}</table>`;
+      `<tr><td>${esc(name(p))}</td><td>${rs(r.stack)}</td><td>−${rs(r.issued)}</td><td>${sgn(r.lent - r.borrowed)}</td><td class="${r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : ''}"><b>${sgn(r.net)}</b>${r.forfeit ? `<div class="small mute">gave up ${rs(r.forfeit)}</div>` : ''}${r.bonus ? `<div class="small pos">+${rs(r.bonus)} from early leaver</div>` : ''}</td></tr>`).join('')}</table>`;
   }
 
   function settleView() {
     const s = S.session;
-    const rows = E.ledger(s, pids());
+    const { rows } = finalRows(s, pids(), null);
     const pays = E.settleUp(rows);
     let h = `<div class="card"><h3>Where everyone stands</h3>${finalTable(rows, s.players)}
       <div class="small mute" style="margin-top:8px">Net = chips now − taken from bank − borrowed + lent.</div></div>`;
