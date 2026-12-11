@@ -1244,6 +1244,22 @@
     }
     render(); window.scrollTo(0, 0);
   }
+  const payKey = (p) => p.from + '>' + p.to + ':' + p.amt;
+  function swBadge(x) {
+    const pays = (x.final && x.final.pays) || [];
+    if (!pays.length) return '';
+    const sw = x.final.splitwise || {};
+    const left = pays.filter((p) => !sw[payKey(p)]).length;
+    return left ? ` · <span style="color:var(--gold)">${left} not in Splitwise</span>` : ' · <span class="pos">✓ Splitwise</span>';
+  }
+  async function toggleSplitwise(nightId, key) {
+    await mutate('sessions/' + nightId, (n) => {
+      if (!n || !n.final) return false;
+      n.final.splitwise = n.final.splitwise || {};
+      if (n.final.splitwise[key]) delete n.final.splitwise[key];
+      else n.final.splitwise[key] = { by: S.me.id, at: Date.now() };
+    });
+  }
   function pastNightsView() {
     const cutoff = Date.now() - 92 * 24 * 3600 * 1000; // about 3 months
     const all = S.nights.filter((n) => n.status === 'closed' && (n.createdAt || 0) >= cutoff);
@@ -1258,8 +1274,19 @@
         <h3 style="margin-top:10px">${esc(n.name)}</h3>
         <div class="small mute">${new Date(n.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · ${n.handNo || 0} hands${n.adminId ? ' · started by ' + esc(pname(n.adminId)) : ''}${n.endedBy ? ' · ended by ' + esc(pname(n.endedBy)) : ''}</div></div>`;
       if (n.final) {
-        h += `<div class="card"><h3>Final result</h3>${finalTable(n.final.rows, n.players)}
-          <div style="margin-top:10px">${n.final.pays.length ? n.final.pays.map((p) => `<div class="li small"><div class="grow">${esc(pname(p.from))} pays <b>${esc(pname(p.to))}</b></div><div class="num">${rs(p.amt)}</div></div>`).join('') : '<div class="small mute">Everyone was square</div>'}</div></div>`;
+        const sw = n.final.splitwise || {};
+        const done = n.final.pays.filter((p) => sw[payKey(p)]).length;
+        h += `<div class="card"><h3>Final result</h3>${finalTable(n.final.rows, n.players)}</div>`;
+        h += `<div class="card"><div class="row"><h3 class="grow" style="margin:0">Payments · Splitwise</h3>${n.final.pays.length ? `<span class="pill" style="${done === n.final.pays.length ? 'background:#1f6b45' : ''}">${done}/${n.final.pays.length} added</span>` : ''}</div>
+          <div class="small mute" style="margin:4px 0 8px">Tap the box once a payment has been entered in Splitwise.</div>
+          ${n.final.pays.length ? n.final.pays.map((p) => {
+            const k = payKey(p), t = sw[k];
+            return `<div class="li" data-act="swToggle" data-night="${esc(n.id)}" data-v="${esc(k)}" style="cursor:pointer">
+              <div class="swbox ${t ? 'on' : ''}">${t ? '✓' : ''}</div>
+              <div class="grow"><div>${esc(pname(p.from))} pays <b>${esc(pname(p.to))}</b></div>
+              ${t ? `<div class="small pos">Added to Splitwise by ${esc(pname(t.by))} · ${new Date(t.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>` : '<div class="small" style="color:var(--gold)">Not yet in Splitwise</div>'}</div>
+              <div class="num">${rs(p.amt)}</div></div>`;
+          }).join('') : '<div class="small mute">Everyone was square</div>'}</div>`;
       }
       if (n.final && !n.final.forfeitChecked && (n.adminId === S.me.id || S.store.isOwner)) {
         h += `<button class="btn gold full" style="margin:6px 0" data-act="recheckNight" data-v="${esc(n.id)}">Re-check this night with the early-leaver rule</button>`;
@@ -1273,7 +1300,7 @@
     if (!past.length) return `<div class="card empty">No finished nights in the last 3 months</div>`;
     return `<div class="card"><h3>Past nights · last 3 months</h3><div class="list">` + past.map((x) => {
       const me = x.final && x.final.rows && x.final.rows[S.me.id];
-      return `<div class="li"><div class="grow"><div><b>${esc(x.name)}</b></div><div class="small mute">${new Date(x.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · ${x.handNo || 0} hands${me ? ` · you <span class="${me.net > 0 ? 'pos' : me.net < 0 ? 'neg' : ''}">${sgn(me.net)}</span>` : ''}</div></div>
+      return `<div class="li"><div class="grow"><div><b>${esc(x.name)}</b></div><div class="small mute">${new Date(x.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · ${x.handNo || 0} hands${me ? ` · you <span class="${me.net > 0 ? 'pos' : me.net < 0 ? 'neg' : ''}">${sgn(me.net)}</span>` : ''}${swBadge(x)}</div></div>
         <button class="btn sm" data-act="viewNight" data-v="${esc(x.id)}">Open</button></div>`;
     }).join('') + `</div>${maybeMore ? `<button class="btn full" style="margin-top:10px" data-act="moreNights">Load more</button>` : `<div class="small mute" style="margin-top:8px;text-align:center">Showing all nights from the last 3 months</div>`}</div>`;
   }
@@ -1446,6 +1473,7 @@
       }
       case 'repay': return run(() => lend(el.dataset.from, el.dataset.to, Number(v), 'repay'));
       case 'modal': S.ui.modal = { type: el.dataset.m, pid: v }; S.ui.amt = 0; render(); return;
+      case 'swToggle': return run(() => toggleSplitwise(el.dataset.night, v));
       case 'recheckNight': S.ui.modal = { type: 'recheck', pid: v }; render(); return;
       case 'doRecheck': return run(async () => {
         await mutate('sessions/' + v, (n) => {

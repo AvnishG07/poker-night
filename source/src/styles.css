@@ -128,3 +128,6 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
 .tmrbox,.tmrbig{font-weight:800;color:var(--gold);font-variant-numeric:tabular-nums}
 .tmrbig{font-size:20px;background:var(--felt2);padding:4px 10px;border-radius:10px}
 .hurry{color:var(--red)!important;animation:pulse 1s infinite}
+
+.swbox{width:28px;height:28px;border-radius:8px;border:2px solid var(--gold);display:flex;align-items:center;justify-content:center;font-weight:800;flex-shrink:0;color:#fff}
+.swbox.on{background:#1f9d5c;border-color:#1f9d5c}
