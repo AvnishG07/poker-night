@@ -1011,10 +1011,15 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
   const TURN_SECS = 30;
   function minHands(n) { return n <= 3 ? 60 : n === 4 ? 45 : 35; }
   function activeCount(s) { return s.order.filter((p) => s.players[p] && !s.players[p].left).length; }
+  // Hands this player was actually dealt into tonight (sitting out doesn't count).
+  function handsPlayed(s, p) {
+    if (s.played && s.played[p] != null) return s.played[p];
+    return s.played ? 0 : (s.appliedHand || 0); // nights from before per-player counting
+  }
   function leaveCheck(p) {
     const s = S.session;
     const net = E.ledger(s, [p])[p].net;
-    const played = s.appliedHand || 0;
+    const played = handsPlayed(s, p);
     const need = minHands(activeCount(s));
     if (net <= 0 || played >= need) return { ok: true, net, played, need };
     return { ok: false, net, played, need,
@@ -1173,7 +1178,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     if (handLive() && S.hand.seats.includes(pid) && !S.hand.folded[pid]) throw new Error('Fold or finish this hand first, then leave');
     await mutateSession((s) => {
       s.players[pid].left = true; s.players[pid].out = true; s.players[pid].leftAtHand = s.appliedHand || 0;
-      if (c.net > 0 && (s.appliedHand || 0) < c.need) s.players[pid].earlyProfit = true;
+      if (c.net > 0 && handsPlayed(s, pid) < c.need) s.players[pid].earlyProfit = true;
       logEntry(s, { t: 'left', p: pid, net: c.net });
     });
     toast(nm(pid) + ' left the table');
@@ -1189,7 +1194,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     const need = minHands(activeCount(S.session));
     await mutateSession((s) => {
       if (!s.players[pid]) return false;
-      if (net > 0 && (s.appliedHand || 0) < need) s.players[pid].earlyProfit = true;
+      if (net > 0 && handsPlayed(s, pid) < need) s.players[pid].earlyProfit = true;
       s.players[pid].left = true; s.players[pid].out = true; s.players[pid].leftAtHand = s.appliedHand || 0; s.players[pid].removed = true;
       if (s.requests) delete s.requests[pid];
       logEntry(s, { t: 'removed', p: pid, net });
@@ -1429,6 +1434,11 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     await mutateSession((s) => {
       if ((s.appliedHand || 0) >= h.no || s.handNo !== h.no) return false;
       for (const p in h.result.delta) s.stacks[p] = (s.stacks[p] || 0) + h.result.delta[p];
+      if (!s.played) { // start counting per player; existing players keep tonight's hands so far
+        s.played = {};
+        for (const q of s.order || []) s.played[q] = s.appliedHand || 0;
+      }
+      for (const q of h.seats) s.played[q] = (s.played[q] || 0) + 1;
       s.appliedHand = h.no;
       applied = true;
       topped = autoTopUp(s);
@@ -1473,7 +1483,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       }
       if (p === ender) {
         const atEnd = ids.filter((q) => !s.players[q].left).length;
-        return (s.appliedHand || 0) < minHands(atEnd);
+        return handsPlayed(s, p) < minHands(atEnd);
       }
       return false;
     };
