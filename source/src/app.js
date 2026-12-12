@@ -241,7 +241,7 @@
     toast(nm(pid) + ' removed from the night');
   }
   async function toggleOut(pid) {
-    await mutateSession((s) => { s.players[pid].out = !s.players[pid].out; });
+    await mutateSession((s) => { s.players[pid].out = !s.players[pid].out; if (!s.players[pid].out && !handLive()) autoTopUp(s, [pid]); });
   }
   async function pickBank() {
     let chosen;
@@ -295,6 +295,7 @@
       s.stacks[from] -= amt;
       s.stacks[to] = (s.stacks[to] || 0) + amt;
       s.loans.push({ from, to, amt, ts: Date.now(), kind: kind || 'loan' });
+      if (!handLive()) autoTopUp(s, [from]);
       logEntry(s, { t: kind || 'loan', from, to, a: amt });
     });
     await syncHand(from, to, amt, before);
@@ -355,13 +356,14 @@
     // Repair: a finished hand that never got settled → settle it now.
     if (cur && cur.status === 'done' && (S.session.appliedHand || 0) < cur.no) await applyResult(cur);
     const curNo = cur ? cur.no : 0;
-    let hand, prevDealer;
+    let hand, prevDealer, topped = [];
     await mutateSession((s) => {
       // Repair: a deal that failed halfway (hand number moved on but no hand was created).
       if ((s.appliedHand || 0) < (s.handNo || 0) && curNo < s.handNo) { s.handNo = Math.max(curNo, s.appliedHand || 0); }
       if ((s.appliedHand || 0) < (s.handNo || 0)) throw new Error('Last hand is still being settled — wait a second');
       prevDealer = s.lastDealer || null;
       s.dealRequest = null;
+      topped = autoTopUp(s); // anyone below ₹1,000 gets ₹2,000 before the deal
       const seats = seatsFor(s);
       if (seats.length < 2) throw new Error('Need at least 2 players with chips (bank gives chips in Players)');
       const dealer = nextDealer(s) || seats[Math.floor(Math.random() * seats.length)];
@@ -381,6 +383,7 @@
       });
       s.handNo = hand.no; s.lastDealer = dealer;
     });
+    if (topped.length) toast('🏦 Auto top-up ' + rs(TOPUP_AMT) + ': ' + topped.map((p) => nm(p)).join(', '));
     try {
       if (split() && hand.mode === 'online') {
         await S.store.set(secretPath(), { secret: hand.secret, key: hand.key, no: hand.no });
@@ -445,14 +448,32 @@
     return d && split() && d.mode === 'online' && d.seats.includes(S.me.id) && d.status !== 'done' && !(S.myHole && S.myHole.no === d.no);
   }
 
+  // Auto top-up: anyone at the table who drops below ₹1,000 gets ₹2,000 from the bank automatically.
+  const TOPUP_BELOW = 1000, TOPUP_AMT = 2000;
+  function autoTopUp(s, only) {
+    const done = [];
+    for (const p of s.order || []) {
+      const pl = s.players[p];
+      if (!pl || pl.left || pl.out || (only && !only.includes(p))) continue;
+      if ((s.stacks[p] || 0) < TOPUP_BELOW) {
+        s.stacks[p] = (s.stacks[p] || 0) + TOPUP_AMT;
+        s.issued[p] = (s.issued[p] || 0) + TOPUP_AMT;
+        logEntry(s, { t: 'issue', p, a: TOPUP_AMT, auto: true });
+        done.push(p);
+      }
+    }
+    return done;
+  }
   async function applyResult(h) {
-    let applied = false;
+    let applied = false, topped = [];
     await mutateSession((s) => {
       if ((s.appliedHand || 0) >= h.no || s.handNo !== h.no) return false;
       for (const p in h.result.delta) s.stacks[p] = (s.stacks[p] || 0) + h.result.delta[p];
       s.appliedHand = h.no;
       applied = true;
+      topped = autoTopUp(s);
     });
+    if (topped.length) toast('🏦 Auto top-up ' + rs(TOPUP_AMT) + ': ' + topped.map((p) => nm(p)).join(', '));
     if (!applied) return;
     const names = {};
     h.seats.forEach((p) => (names[p] = nm(p)));
@@ -1279,7 +1300,7 @@
     if (log.length) {
       h += `<div class="card"><h3>Recent money moves</h3><div class="list">${log.map((e) => {
         let t = '';
-        if (e.t === 'issue') t = `🏦 Bank → ${esc(nm(e.p))} <b>${rs(e.a)}</b>`;
+        if (e.t === 'issue') t = `🏦 Bank → ${esc(nm(e.p))} <b>${rs(e.a)}</b>${e.auto ? ' <span class="mute">(auto top-up)</span>' : ''}`;
         else if (e.t === 'loan') t = `${esc(nm(e.from))} lent ${esc(nm(e.to))} <b>${rs(e.a)}</b>`;
         else if (e.t === 'repay') t = `${esc(nm(e.from))} repaid ${esc(nm(e.to))} <b>${rs(e.a)}</b>`;
         else if (e.t === 'removed') t = `🚫 ${esc(nm(e.p))} removed by admin (${sgn(e.net)})`;
