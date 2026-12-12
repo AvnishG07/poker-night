@@ -1008,7 +1008,7 @@
       center = `<div class="small" style="color:#d8efe6">🃏 ${say}</div>`;
     }
     const table = `<div class="oval"><div class="ovfelt"></div>
-      <div class="ovmid"><div class="olbl">POT · ${esc(street)}</div><div class="opot">${rs(pot)}</div>${center}<div class="olbl" style="margin-top:4px">Hand #${h.no} · ${esc(g.short)} · dabba ${esc(shortName(h.dealer))}</div></div>
+      <div class="ovmid"><div class="olbl">POT · ${esc(street)}</div><div class="opot">${rs(pot)}</div>${center}<div class="olbl" style="margin-top:4px">Hand #${h.no} · ${esc(g.short)}</div></div>
       ${seatHTML}</div>`;
     let out = bar + table;
     if (h.status === 'showdown') out += showdownPicker(h);
@@ -1018,6 +1018,12 @@
 
   function dock(h, actor) {
     const showFor = actor || S.me.id;
+    // How much this player has put into this hand so far (dabba shown separately)
+    const inHand = (p) => {
+      if (h.contrib[p] == null) return '';
+      const dab = p === h.dealer ? (h.dabba || 0) : 0;
+      return `<div class="small" style="color:#d8efe6;white-space:nowrap">In hand <b style="color:var(--gold)">${rs(h.contrib[p])}</b>${dab ? ` <span class="mute">(+dabba)</span>` : ''}</div>`;
+    };
     const cards = h.mode === 'online' ? (cardsOf(showFor) || []) : [];
     let handName = '';
     if (cards.length && h.board.length >= 3 && !h.folded[showFor]) handName = E.bestFor(h.game, cards, h.board).name;
@@ -1036,7 +1042,7 @@
       const raiseOk = o.canRaise && r > h.currentBet && r <= o.maxTotal;
       const isAllIn = r === o.roundBet + o.behind;
       const word = h.currentBet === 0 ? 'Bet' : 'Raise to';
-      top += `<div style="margin-left:auto;text-align:right"><div class="small mute">${o.canRaise ? word : 'You have'}</div><div class="dkamt">${o.canRaise ? rs(r) : rs(o.behind)}</div></div></div>`;
+      top += `<div style="margin-left:auto;text-align:right"><div class="small mute">${o.canRaise ? word : 'You have'}</div><div class="dkamt">${o.canRaise ? rs(r) : rs(o.behind)}</div>${inHand(actor)}</div></div>`;
       if (o.canRaise) body += `<div class="dkchips">${E.CHIPS.slice().reverse().map((c) => `<button class="dchip c${c}" data-act="rz" data-v="${c}">+${c}</button>`).join('')}<button class="dchip cmax" data-act="rz" data-v="${r > h.currentBet ? 'clear' : 'max'}">${r > h.currentBet ? 'Reset' : (h.game === 'allin' ? 'All-in' : 'Max')}</button></div>`;
       body += `<div class="dkbtns" style="grid-template-columns:repeat(${o.canRaise ? 3 : 2},minmax(0,1fr))">
         <button class="btn red" data-act="fold">Fold</button>
@@ -1045,7 +1051,7 @@
       if (((S.session.misses || {})[actor] || 0)) body += `<div class="small" style="color:var(--red);text-align:center">Missed last turn — next miss = fold</div>`;
     } else {
       const myBehind = h.behind[S.me.id];
-      top += myBehind != null ? `<div style="margin-left:auto;text-align:right"><div class="small mute">You have</div><div class="dkamt">${rs(myBehind)}</div></div></div>` : '</div>';
+      top += myBehind != null ? `<div style="margin-left:auto;text-align:right"><div class="small mute">You have</div><div class="dkamt">${rs(myBehind)}</div>${inHand(S.me.id)}</div></div>` : '</div>';
       if (h.status === 'betting') {
         body += `<div class="small mute" style="text-align:center">Waiting for <b style="color:var(--ink)">${esc(nm(h.toAct))}</b></div>`;
         if (isAdmin()) body += `<button class="btn sm full" data-forcemove="1" style="${(secsLeft() ?? 1) > 0 ? 'display:none' : ''}" data-act="forceMove">⏱ Time's up — auto-move for ${esc(shortName(h.toAct))}</button>`;
