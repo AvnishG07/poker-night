@@ -1735,6 +1735,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
     const t = secsLeft();
     if (t == null) return;
     document.querySelectorAll('[data-tmr]').forEach((el) => { el.textContent = t; el.parentElement.classList.toggle('hurry', t <= 10); });
+    document.querySelectorAll('[data-forcemove]').forEach((el) => { el.style.display = t > 0 ? 'none' : ''; }); // admin button only after time is up
     const ts = S.turnSeen;
     if (t <= 10 && !ts.warned && actorPid()) { ts.warned = true; beep(); }
     const over = (Date.now() - ts.at) / 1000;
@@ -1900,8 +1901,19 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
   }
 
   /* ---------- Live hand: oval table + gold turn bar + bottom dock (no scrolling) ---------- */
-  const shortName = (p) => { const w = String(nm(p)).trim().split(/\s+/); return w.length > 1 ? w[0] + ' ' + w[1][0] + '.' : w[0]; };
-  const initials = (p) => { const w = String(nm(p)).trim().split(/\s+/); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
+  // Array.from keeps emoji whole (e.g. "CK 😎"); letters-only words are used for short names/initials.
+  const isWord = (w) => /[A-Za-z0-9\u0900-\u097F]/.test(w);
+  const shortName = (p) => {
+    const w = String(nm(p)).trim().split(/\s+/);
+    if (w.length < 2) return w[0];
+    if (!isWord(w[1])) return w.join(' '); // keep emoji as is: "CK 😎"
+    return w[0] + ' ' + Array.from(w[1])[0].toUpperCase() + '.';
+  };
+  const initials = (p) => {
+    const w = String(nm(p)).trim().split(/\s+/).filter(isWord);
+    const a = Array.from(w[0] || '?'), b = w[1] ? Array.from(w[1]) : [];
+    return (a[0] + (b[0] || a[1] || '')).toUpperCase();
+  };
   function lastMove(h, p) { return [...h.log].reverse().find((e) => e.p === p && e.t !== 'dabba' && e.s === h.street); }
   function liveTable(h) {
     const g = E.GAMES[h.game];
@@ -1992,7 +2004,7 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
       top += myBehind != null ? `<div style="margin-left:auto;text-align:right"><div class="small mute">You have</div><div class="dkamt">${rs(myBehind)}</div></div></div>` : '</div>';
       if (h.status === 'betting') {
         body += `<div class="small mute" style="text-align:center">Waiting for <b style="color:var(--ink)">${esc(nm(h.toAct))}</b></div>`;
-        if (isAdmin()) body += `<button class="btn sm full" data-act="forceMove">⏱ Time's up — auto-move for ${esc(shortName(h.toAct))}</button>`;
+        if (isAdmin()) body += `<button class="btn sm full" data-forcemove="1" style="${(secsLeft() ?? 1) > 0 ? 'display:none' : ''}" data-act="forceMove">⏱ Time's up — auto-move for ${esc(shortName(h.toAct))}</button>`;
       }
     }
     if (change) body += `<button class="btn sm full" style="min-height:32px;padding:4px" data-act="change">↩︎ Change ${h.lastActor === S.me.id ? 'my' : esc(shortName(h.lastActor)) + "'s"} last move</button>`;
