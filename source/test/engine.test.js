@@ -197,3 +197,19 @@ console.log('mid-hand checks ok');
   ok(x.status === 'done' && x.result.payout.A === 200, 'last player standing wins');
   console.log('remove ok');
 }
+
+{
+  // Hand max per player (dabba extra)
+  let h = E.startHand({ no: 80, game: 'holdem', mode: 'online', seats: ['A','B','C'], dealer: 'C', stacks: { A: 5000, B: 5000, C: 5000 }, handMax: 1000 });
+  ok(h.behind.A === 1000 && h.behind.C === 1000 && h.contrib.C === 100, 'hand max 1000, dabba extra');
+  ok(E.options(h, 'A').maxTotal === 1000, 'max bet 1000');
+  h = E.act(h, 'A', { type: 'raise', total: 1000 });
+  ok(h.allin.A, 'A maxed out');
+  h = E.act(h, 'B', { type: 'call' }); h = E.act(h, 'C', { type: 'call' });
+  ok(h.status === 'done' && E.potTotal(h) === 3100, 'everyone maxed → run out');
+  // Variation structures + max 700
+  let v = E.startHand({ no: 81, game: 'limit', mode: 'physical', seats: ['A','B'], dealer: 'B', stacks: { A: 5000, B: 5000 }, limitStructure: 'r3', handMax: 700 });
+  ok(v.limits.join() === '100,200,200,200' && v.behind.A === 700, 'r3 structure + 700');
+  ok(E.limitsFor('r2').join() === '100,100,200,300' && E.limitsFor('f400').join() === '100,100,100,400', 'structures');
+  console.log('hand max ok');
+}

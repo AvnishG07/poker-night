@@ -138,7 +138,7 @@
       id: sid, name, createdAt: Date.now(), adminId: me, status: 'open',
       players: { [me]: { name: S.ui.nick || S.me.name || 'Host', uid: me, offline: false, joinedAt: Date.now() } },
       order: [me], requests: {}, bankId: null, issued: {}, stacks: {}, loans: [], caps: {},
-      settings: { game: 'allin', mode: S.ui.newMode === 'online' ? 'online' : 'physical', limitStructure: 'flat', lastLimit: 300 },
+      settings: { game: 'holdem', mode: S.ui.newMode === 'online' ? 'online' : 'physical', limitStructure: 'f300', lastLimit: 300, maxHoldem: 1000, maxVariation: 700 },
       handNo: 0, appliedHand: 0, lastDealer: null, moneyLog: [],
     };
     await S.store.set('sessions/' + sid, session);
@@ -367,14 +367,16 @@
       const dealer = nextDealer(s) || seats[Math.floor(Math.random() * seats.length)];
       const st = s.settings;
       const N = (s.handNo || 0) + 1;
+      const game = st.game === 'allin' ? 'holdem' : st.game;
+      const handMax = game === 'limit' ? (st.maxVariation || 700) : (st.maxHoldem || 1000);
       let caps = {};
-      if (st.game === 'allin') {
+      if (game === 'allin') {
         const waiting = capsPending(s);
         if (waiting.length) throw new Error('Waiting for all-in limits from: ' + waiting.map((p) => s.players[p].name).join(', '));
         caps = (s.capRound && s.capRound.no === N && s.capRound.caps) || {};
       }
       hand = E.startHand({
-        no: N, game: st.game, mode: st.mode, seats, dealer,
+        no: N, game, mode: st.mode, seats, dealer, handMax,
         stacks: s.stacks, caps, limitStructure: st.limitStructure, lastLimit: st.lastLimit,
       });
       s.handNo = hand.no; s.lastDealer = dealer;
@@ -950,7 +952,7 @@
     const pot = E.potTotal(h);
     const actor = h.status === 'betting' ? actorPid() : null;
     const street = h.status === 'showdown' || h.status === 'reveal' ? 'Showdown' : E.STREETS[h.street];
-    const roundMax = h.limits && h.status === 'betting' ? ' · max ' + rs(h.limits[h.street] || 0) : '';
+    const roundMax = h.status !== 'betting' ? '' : h.limits ? ' · round max ' + rs(h.limits[h.street] || 0) : (h.handMax ? ' · hand max ' + rs(h.handMax) : '');
     const lastBet = [...h.log].reverse().find((e) => (e.t === 'bet' || e.t === 'raise') && e.s === h.street);
     const betLine = lastBet ? `${esc(shortName(lastBet.p))} ${lastBet.t === 'raise' ? 'raised to' : 'bet'} ${rs(lastBet.a)}` : 'No bet yet';
     // 1. gold turn bar
@@ -977,7 +979,7 @@
       const lm = lastMove(h, p);
       let tag;
       if (h.folded[p]) tag = `<div class="stag">${lm && lm.auto ? '⏱ timed out' : 'folded'}</div>`;
-      else if (h.allin[p]) tag = `<div class="spill red">ALL-IN</div>`;
+      else if (h.allin[p]) tag = `<div class="spill red">${h.handMax && h.capped && h.capped[p] ? 'MAX ' + rs(h.contrib[p] - (p === h.dealer ? h.dabba : 0)) : 'ALL-IN'}</div>`;
       else if (h.roundBet[p]) tag = `<div class="spill">${rs(h.roundBet[p])}</div>`;
       else if (lm && lm.t === 'check') tag = `<div class="stag">${lm.auto ? '⏱ ' : ''}check</div>`;
       else tag = `<div class="stag">&nbsp;</div>`;
@@ -1156,18 +1158,21 @@
     let h = '';
     const dealerNext = nextDealer(s);
     const dName = dealerNext ? esc(nm(dealerNext)) : 'the dealer';
+    const gameNow = st.game === 'allin' ? 'holdem' : st.game;
+    const structNow = E.STRUCTURES[st.limitStructure] ? st.limitStructure : (st.lastLimit === 400 ? 'f400' : 'f300');
+    const handMaxNow = gameNow === 'limit' ? (st.maxVariation || 700) : (st.maxHoldem || 1000);
     if (canChooseGame()) {
       h += `<div class="card"><h3>Next hand${dealerNext ? ' · dealer ' + dName : ''}</h3>
         ${dealerNext === S.me.id ? '<div class="small" style="color:var(--gold);margin-bottom:6px">You\'re the dealer — choose the game.</div>' : ''}
         <label class="lb">Game</label>
-        <div class="seg">${segBtn('game', 'allin', "All-in Hold'em", st.game)}${segBtn('game', 'limit', 'Limit · 3 cards', st.game)}</div>
-        ${st.game === 'limit' ? `<label class="lb">Round limits (pre-flop / flop / turn / river)</label>
-          <div class="seg">${segBtn('limitStructure', 'flat', '100·100·100·' + st.lastLimit, st.limitStructure)}${segBtn('limitStructure', 'rising', '100·200·300·400', st.limitStructure)}</div>
-          ${st.limitStructure === 'flat' ? `<div class="seg" style="margin-top:6px">${segBtn('lastLimit', 300, 'Last round ₹300', st.lastLimit)}${segBtn('lastLimit', 400, 'Last round ₹400', st.lastLimit)}</div>` : ''}` : ''}
+        <div class="seg">${segBtn('game', 'holdem', "Hold'em · 5 cards", gameNow)}${segBtn('game', 'limit', 'Variation · extra card', gameNow)}</div>
+        ${gameNow === 'limit' ? `<label class="lb">Round limits (pre-flop / flop / turn / river)</label>
+          <div class="seg" style="flex-wrap:wrap">${['f300', 'f400', 'r2', 'r3'].map((k) => segBtn('limitStructure', k, E.STRUCTURES[k].join('·'), structNow)).join('')}</div>` : ''}
+        <div class="small" style="margin-top:8px">Max per player this hand: <b style="color:var(--gold)">${rs(handMaxNow)}</b> <span class="mute">(set by admin · dabba not included)</span></div>
         <div class="small mute" style="margin:10px 0">Tonight: <b style="color:var(--ink)">${st.mode === 'online' ? 'online cards' : 'real cards'}</b>. Dealer puts ${rs(E.DABBA)} dabba. Dealer moves one seat each hand.</div>
         ${st.game === 'allin' && capsPending(s).length ? `<button class="btn full" disabled>Waiting for limits: ${esc(capsPending(s).map((p) => nm(p)).join(', '))}</button>` : `<button class="btn gold full" data-act="deal">Deal hand #${(s.handNo || 0) + 1}</button>`}</div>`;
     } else {
-      h += `<div class="card empty">Waiting for <b style="color:var(--ink)">${dName}</b> (dealer) to choose and deal<br><span class="small">${esc(E.GAMES[st.game].label)} · ${st.mode === 'online' ? 'online cards' : 'real cards'}</span></div>`;
+      h += `<div class="card empty">Waiting for <b style="color:var(--ink)">${dName}</b> (dealer) to choose and deal<br><span class="small">${esc(E.GAMES[gameNow].label)} · max ${rs(handMaxNow)} per player · ${st.mode === 'online' ? 'online cards' : 'real cards'}</span></div>`;
     }
     if (st.game === 'allin') {
       const N = (s.handNo || 0) + 1;
@@ -1210,6 +1215,16 @@
     let h = '';
     // Bank
     h += `<div class="card small mute" style="padding:10px 14px">🎲 ${esc(s.name)} · ${hostLine(s)}</div>`;
+    if (isAdmin()) {
+      const st = s.settings || {};
+      h += `<div class="card"><h3>Night settings · admin</h3>
+        <div class="small mute" style="margin-bottom:6px">Most one player can put into a single hand (dabba not included). Changes apply from the next hand.</div>
+        <label class="lb">Variation · extra card</label>
+        <div class="row"><input class="in grow" type="number" inputmode="numeric" step="10" min="100" data-bind="maxVariation" value="${esc(S.ui.maxVariation != null ? S.ui.maxVariation : (st.maxVariation || 700))}"></div>
+        <label class="lb">Hold'em · 5 cards</label>
+        <div class="row"><input class="in grow" type="number" inputmode="numeric" step="10" min="100" data-bind="maxHoldem" value="${esc(S.ui.maxHoldem != null ? S.ui.maxHoldem : (st.maxHoldem || 1000))}"></div>
+        <button class="btn gold full" style="margin-top:10px" data-act="saveMax">Save max per hand</button></div>`;
+    }
     h += `<div class="card"><h3>Bank</h3>${s.bankId
       ? `<div class="row"><div class="grow"><b style="font-size:18px">🏦 ${esc(nm(s.bankId))}</b><div class="small mute">Lends chips to everyone tonight</div></div></div>`
       : (isAdmin() ? `<div class="small mute" style="margin-bottom:8px">Picked at random. Last night's bank can't be bank again.</div><button class="btn gold full" data-act="pickBank">🎲 Pick bank randomly</button>` : `<div class="mute">Not chosen yet</div>`)}</div>`;
@@ -1567,6 +1582,14 @@
       case 'repay': return run(() => lend(el.dataset.from, el.dataset.to, Number(v), 'repay'));
       case 'modal': S.ui.modal = { type: el.dataset.m, pid: v }; S.ui.amt = 0; render(); return;
       case 'swToggle': return run(() => toggleSplitwise(el.dataset.night, v));
+      case 'saveMax': return run(async () => {
+        const mv = Math.round(Number(S.ui.maxVariation ?? S.session.settings.maxVariation ?? 700));
+        const mh = Math.round(Number(S.ui.maxHoldem ?? S.session.settings.maxHoldem ?? 1000));
+        if (!(mv >= 100) || !(mh >= 100)) throw new Error('Enter at least ₹100');
+        await saveSettings({ maxVariation: mv, maxHoldem: mh });
+        S.ui.maxVariation = null; S.ui.maxHoldem = null;
+        toast('Max per hand saved: Variation ' + rs(mv) + ' · Hold\'em ' + rs(mh));
+      });
       case 'nudge': return run(async () => {
         await mutateSession((s) => { s.nudge = { at: Date.now(), by: S.me.id }; });
         toast('Reminder sent to everyone who hasn\'t set a limit');

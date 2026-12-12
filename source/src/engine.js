@@ -10,11 +10,20 @@
   const DABBA = 100;
 
   const GAMES = {
-    allin: { label: "All-in Hold'em", short: 'All-in', hole: 2, board: [0, 3, 1, 1] },
-    limit: { label: 'Limit · 3 cards', short: 'Limit', hole: 3, board: [0, 3, 1, 2] },
+    holdem: { label: "Hold'em · 5 cards", short: "Hold'em", hole: 2, board: [0, 3, 1, 1] },
+    limit: { label: 'Variation · extra card', short: 'Variation', hole: 3, board: [0, 3, 1, 2] },
+    allin: { label: "All-in Hold'em", short: 'All-in', hole: 2, board: [0, 3, 1, 1] }, // older nights only
   };
 
+  // Variation game round limits (pre-flop / flop / turn / river)
+  const STRUCTURES = {
+    'f300': [100, 100, 100, 300],
+    'f400': [100, 100, 100, 400],
+    'r2': [100, 100, 200, 300],
+    'r3': [100, 200, 200, 200],
+  };
   function limitsFor(structure, lastLimit) {
+    if (STRUCTURES[structure]) return STRUCTURES[structure].slice();
     if (structure === 'rising') return [100, 200, 300, 400];
     return [100, 100, 100, lastLimit || 300];
   }
@@ -225,13 +234,16 @@
     const behind = {}, contrib = {}, roundBet = {}, folded = {}, allin = {}, acted = {}, start = {};
     for (const p of seats) {
       const stack = opts.stacks[p] || 0;
-      const cap = opts.game === 'allin' && opts.caps && opts.caps[p] > 0 ? Math.min(stack, opts.caps[p]) : stack;
+      let cap = opts.game === 'allin' && opts.caps && opts.caps[p] > 0 ? Math.min(stack, opts.caps[p]) : stack;
+      // Admin's max per hand: the most one player can put in this hand (the dealer's dabba is extra).
+      if (opts.handMax > 0) cap = Math.min(cap, opts.handMax + (p === opts.dealer ? DABBA : 0));
       behind[p] = cap; start[p] = cap; contrib[p] = 0; roundBet[p] = 0;
       if (cap < stack) (opts._capped = opts._capped || {})[p] = true;
     }
     const h = {
       no: opts.no, game: opts.game, mode: opts.mode, seats, dealer: opts.dealer,
       limits: opts.game === 'limit' ? limitsFor(opts.limitStructure, opts.lastLimit) : null,
+      handMax: opts.handMax > 0 ? opts.handMax : null,
       start, behind, contrib, roundBet, folded, allin, acted,
       street: 0, currentBet: 0, board: [], status: 'betting', toAct: null,
       log: [], undo: null, lastActor: null, v: 1, ts: Date.now(), capped: opts._capped || {},
@@ -571,7 +583,7 @@
   }
 
   const Engine = {
-    RANKS, CHIPS, STREETS, GAMES, DABBA, limitsFor,
+    RANKS, CHIPS, STREETS, GAMES, DABBA, STRUCTURES, limitsFor,
     newDeck, shuffle, eval5, bestHand, bestFor, rejudge, cmp, chipBreakdown, buildPots, splitPot,
     startHand, adjustInHand, removeFromHand, options, act, canChange, changeBet, resolveShowdown, resume, myHole, seal, unseal, potTotal,
     liveList, canActList, ledger, settleUp, openLoans, pickBank,
