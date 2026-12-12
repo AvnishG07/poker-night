@@ -392,6 +392,7 @@
           uid: S.session.players[p] && !S.session.players[p].offline ? p : 'host', cards: sec.holes[p], no: hand.no,
         })));
       }
+      hand.turnAt = Date.now(); hand.turnTo = hand.toAct;
       await S.store.set(handPath(), strip(hand));
     } catch (e) {
       // Undo the half-done deal so the table isn't stuck.
@@ -411,6 +412,9 @@
       if (!h) throw new Error('No hand running');
       if (seenV && h.v !== seenV && !(opts && opts.ignoreV)) throw new Error('Table just changed — look again');
       after = fn(attach(h, sec));
+      if (after && after.toAct && (after.toAct !== h.toAct || after.street !== h.street || after.log.length !== h.log.length || !h.turnAt)) {
+        after.turnAt = Date.now(); after.turnTo = after.toAct;
+      }
       return strip(after);
     };
     if (S.store.mutate) await S.store.mutate(handPath(), step);
@@ -736,7 +740,11 @@
       if (!fromPoll) S.lastLive = Date.now();
       if (d && d.status === 'betting' && d.toAct) {
         const key = d.no + ':' + d.v + ':' + d.toAct;
-        if (!S.turnSeen || S.turnSeen.key !== key) S.turnSeen = { key, at: Date.now(), p: d.toAct, warned: false, fired: false };
+        // When the turn started is saved with the hand, so a refresh doesn't restart the 30 seconds.
+        const now = Date.now();
+        const at = d.turnAt && d.turnTo === d.toAct && Math.abs(now - d.turnAt) < 10 * 60000 ? Math.min(d.turnAt, now) : now;
+        if (!S.turnSeen || S.turnSeen.key !== key) S.turnSeen = { key, at, p: d.toAct, warned: false, fired: false };
+        else if (at < S.turnSeen.at) S.turnSeen.at = at;
       } else S.turnSeen = null;
       const wasActor = actorPid();
       const prevKey = S.hand && S.hand.no + ':' + S.hand.toAct;
