@@ -576,6 +576,8 @@
     const s = S.session;
     if (!s || s.status !== 'open' || !s.settings || s.settings.game !== 'allin') return false;
     if (handLive()) return false;
+    // the last hand must be fully loaded and finished on this phone (avoids a false pop-up right after a deal)
+    if (s.handNo && (!S.hand || S.hand.no !== s.handNo || S.hand.status !== 'done')) return false;
     if (!isPlayer() || !seatsFor(s).includes(S.me.id)) return false;
     return capsPending(s).includes(S.me.id);
   }
@@ -672,7 +674,13 @@
           alertMe(host + ' started a poker night');
         }
       }
-      if (!wasPending && limitPendingForMe()) alertMe('Set your all-in limit');
+      const nudged = d && d.nudge && d.nudge.at > (S.lastNudge || 0) && S.cfgSeen;
+      if (d && d.nudge) S.lastNudge = Math.max(S.lastNudge || 0, d.nudge.at);
+      if (limitPendingForMe() && (!wasPending || nudged)) {
+        alertMe(nudged ? (nm(d.nudge.by) + ' is waiting. Set your all-in limit') : 'Set your all-in limit');
+        if (!S.ui.modal || S.ui.modal.type !== 'cap') { S.ui.modal = { type: 'cap' }; S.ui.cap = null; } // pop-up opens by itself
+      }
+      if (S.ui.modal && S.ui.modal.type === 'cap' && !limitPendingForMe() && !S.ui.capEditing) S.ui.modal = null;
       if (d && d.dealRequest && d.dealRequest.forHand === (d.handNo || 0) + 1 && isAdmin() && !dealingNow) {
         dealingNow = true;
         setTimeout(() => run(async () => {
@@ -1107,7 +1115,8 @@
           <div class="row" style="margin-top:6px"><button class="btn sm grow" data-act="capNone">No limit</button></div></div>`;
       }
       const list = seatsFor(s);
-      if (list.length) h += `<div class="card"><h3>Limits for hand #${N}</h3><div class="list">${list.map((p) => {
+      const waitingN = capsPending(s).length;
+      if (list.length) h += `<div class="card"><div class="row"><h3 class="grow" style="margin:0">Limits for hand #${N}</h3>${waitingN ? `<button class="btn sm gold" data-act="nudge">🔔 Remind ${waitingN}</button>` : '<span class="pill" style="background:#1f6b45">All set ✓</span>'}</div><div class="list" style="margin-top:8px">${list.map((p) => {
         const v = got[p]; const off = s.players[p].offline;
         return `<div class="li small"><div class="grow">${esc(nm(p))}</div><div>${v === undefined ? (off ? '<span class="mute">No limit (offline)</span>' : '<span style="color:var(--gold)">⏳ waiting</span>') : (v ? '<b>' + rs(v) + '</b>' : 'No limit')}</div></div>`;
       }).join('')}</div></div>`;
@@ -1474,6 +1483,10 @@
       case 'repay': return run(() => lend(el.dataset.from, el.dataset.to, Number(v), 'repay'));
       case 'modal': S.ui.modal = { type: el.dataset.m, pid: v }; S.ui.amt = 0; render(); return;
       case 'swToggle': return run(() => toggleSplitwise(el.dataset.night, v));
+      case 'nudge': return run(async () => {
+        await mutateSession((s) => { s.nudge = { at: Date.now(), by: S.me.id }; });
+        toast('Reminder sent to everyone who hasn\'t set a limit');
+      });
       case 'recheckNight': S.ui.modal = { type: 'recheck', pid: v }; render(); return;
       case 'doRecheck': return run(async () => {
         await mutate('sessions/' + v, (n) => {
