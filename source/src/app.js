@@ -855,7 +855,10 @@
     else if (S.tab === 'chat') body = chatView();
     else if (S.tab === 'settle') body = settleView();
 
-    const top = `<div class="top"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button>${S.sid ? '<button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button>' : ''}<div class="sub">${S.session && S.session.status === 'open' ? esc(S.session.name) + ' · ' + (S.session.settings.mode === 'online' ? 'online' : 'real cards') + '<br>' + hostLine(S.session) + '<br>' : ''}${esc(S.me.name || '')}${S.session && isAdmin() ? ' · admin' : ''}</div></div>`;
+    const compact = S.tab === 'table' && handLive();
+    const top = compact
+      ? `<div class="top compact"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button><button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button><div class="sub">${esc(S.session.name)}</div></div>`
+      : `<div class="top"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button>${S.sid ? '<button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button>' : ''}<div class="sub">${S.session && S.session.status === 'open' ? esc(S.session.name) + ' · ' + (S.session.settings.mode === 'online' ? 'online' : 'real cards') + '<br>' + hostLine(S.session) + '<br>' : ''}${esc(S.me.name || '')}${S.session && isAdmin() ? ' · admin' : ''}</div></div>`;
     const showNav = S.session && S.session.status === 'open' && (isPlayer() || isAdmin());
     const unread = S.chat.length && S.chat[S.chat.length - 1].ts > S.lastSeenChat && S.tab !== 'chat' && S.chat[S.chat.length - 1].by !== S.me.id;
     const myTurn = S.hand && S.hand.status === 'betting' && actorPid();
@@ -867,7 +870,7 @@
       ${navBtn('settle', '🧮', 'Settle')}
     </div></div>` : '';
     if (!myTurn && S.session && limitPendingForMe()) banners.unshift(`<div class="yourturn" data-act="modal" data-m="cap">🔔 SET YOUR ALL-IN LIMIT · HAND #${(S.session.handNo || 0) + 1}</div>`);
-    if (myTurn) banners.unshift(`<div class="yourturn" data-act="tab" data-v="table">🔔 ${actorPid() === S.me.id ? 'YOUR TURN' : esc(nm(actorPid())) + "'S TURN (you play for them)"}</div>`);
+    if (myTurn && !(S.tab === 'table' && handLive())) banners.unshift(`<div class="yourturn" data-act="tab" data-v="table">🔔 ${actorPid() === S.me.id ? 'YOUR TURN' : esc(nm(actorPid())) + "'S TURN (you play for them)"}</div>`);
     const inLobby = !S.session || S.session.status === 'closed';
     const strip = window.WA_LOGO && !inLobby ? `<div class="wa-strip"><img src="${window.WA_LOGO}" alt="Webapprise"></div>` : '';
     $app.innerHTML = strip + top + banners.join('') + `<div class="wrap">${body}</div>` + nav + modalView();
@@ -935,40 +938,107 @@
       out += seatsPreview();
       return out;
     }
+    return liveTable(h);
+  }
+
+  /* ---------- Live hand: oval table + gold turn bar + bottom dock (no scrolling) ---------- */
+  const shortName = (p) => { const w = String(nm(p)).trim().split(/\s+/); return w.length > 1 ? w[0] + ' ' + w[1][0] + '.' : w[0]; };
+  const initials = (p) => { const w = String(nm(p)).trim().split(/\s+/); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
+  function lastMove(h, p) { return [...h.log].reverse().find((e) => e.p === p && e.t !== 'dabba' && e.s === h.street); }
+  function liveTable(h) {
     const g = E.GAMES[h.game];
     const pot = E.potTotal(h);
+    const actor = h.status === 'betting' ? actorPid() : null;
     const street = h.status === 'showdown' || h.status === 'reveal' ? 'Showdown' : E.STREETS[h.street];
-    const limit = h.limits ? ` · limit <b>${rs(h.limits[h.street] || 0)}</b>/round` : '';
-    // Board
-    let board = '';
-    if (h.mode === 'online') {
-      board = boardHTML(h.board, h.game, '', true);
+    const roundMax = h.limits && h.status === 'betting' ? ' · max ' + rs(h.limits[h.street] || 0) : '';
+    const lastBet = [...h.log].reverse().find((e) => (e.t === 'bet' || e.t === 'raise') && e.s === h.street);
+    const betLine = lastBet ? `${esc(shortName(lastBet.p))} ${lastBet.t === 'raise' ? 'raised to' : 'bet'} ${rs(lastBet.a)}` : 'No bet yet';
+    // 1. gold turn bar
+    let bar;
+    if (h.status === 'betting' && actor) {
+      bar = `<div class="tbar mine"><div class="tsec"><span data-tmr>${secsLeft() ?? TURN_SECS}</span>s</div><div><div class="tbig">${actor === S.me.id ? 'YOUR TURN' : 'PLAY FOR ' + esc(shortName(actor)).toUpperCase()}</div><div class="tsub">${betLine} · ${street}${roundMax}</div></div></div>`;
+    } else if (h.status === 'betting') {
+      bar = `<div class="tbar"><div class="tsec"><span data-tmr>${secsLeft() ?? TURN_SECS}</span>s</div><div><div class="tbig">${esc(shortName(h.toAct))}'s turn</div><div class="tsub">${betLine} · ${street}${roundMax}</div></div></div>`;
+    } else if (h.status === 'dealing' || h.status === 'reveal') {
+      bar = `<div class="tbar"><div><div class="tbig">Dealing…</div><div class="tsub">The host's phone deals the cards — keep it open</div></div></div>`;
     } else {
-      const say = h.status === 'showdown' ? 'Show your cards!' : ['Deal ' + g.hole + ' cards to each player', 'Deal the flop (3 cards)', 'Deal the turn (1 card)', 'Deal the river (' + g.board[3] + ' card' + (g.board[3] > 1 ? 's' : '') + ')'][h.street];
-      board = `<div class="mute" style="text-align:center">🃏 Physical cards<br><b style="color:var(--ink)">${say}</b></div>`;
+      bar = `<div class="tbar"><div><div class="tbig">Showdown</div><div class="tsub">${isAdmin() ? 'Pick the winner below' : 'Show your cards — the host picks the winner'}</div></div></div>`;
     }
-    out += `<div class="felt">
-      <div class="hinfo"><span>Hand #${h.no} · ${esc(g.label)}</span><span>${h.mode === 'online' ? 'Online' : 'Real cards'}</span></div>
-      <div class="pot"><div class="lbl">Pot</div><div class="amt">${rs(pot)}</div><div class="small mute">incl. ${rs(h.dabba)} dabba from ${esc(nm(h.dealer))}</div></div>
-      <div class="board">${board}</div>
-      <div class="street"><b>${street}</b>${h.status === 'betting' ? limit : ''}</div>
-      <div class="seats">${h.seats.map((p) => seatRow(h, p)).join('')}</div>
-    </div>`;
-    // my cards
-    if (h.mode === 'online' && h.seats.includes(S.me.id)) {
-      const mine = cardsOf(S.me.id) || [];
-      let hint = '';
-      if (mine.length && h.board.length >= 3 && !h.folded[S.me.id]) { const b = E.bestFor(h.game, mine, h.board); hint = `<div class="small mute" style="text-align:center">You have: <b style="color:var(--ink)">${b.name}</b></div>`; }
-      out += `<div class="card" style="padding:10px"><div class="mine">${mine.map((c) => cardHTML(c, 'big')).join('')}</div>${hint}</div>`;
+    // 2. seats around the oval, you at the bottom centre
+    const seats = h.seats.slice();
+    const meIdx = seats.indexOf(S.me.id);
+    const ordered = meIdx >= 0 ? seats.slice(meIdx).concat(seats.slice(0, meIdx)) : seats;
+    const n = Math.max(ordered.length, 2);
+    const seatHTML = ordered.map((p, i) => {
+      const ang = (90 + (i * 360) / n) * Math.PI / 180;
+      const c = Math.cos(ang).toFixed(3), sn = Math.sin(ang).toFixed(3);
+      const turn = h.status === 'betting' && h.toAct === p;
+      const me = p === S.me.id;
+      const lm = lastMove(h, p);
+      let tag;
+      if (h.folded[p]) tag = `<div class="stag">${lm && lm.auto ? '⏱ timed out' : 'folded'}</div>`;
+      else if (h.allin[p]) tag = `<div class="spill red">ALL-IN</div>`;
+      else if (h.roundBet[p]) tag = `<div class="spill">${rs(h.roundBet[p])}</div>`;
+      else if (lm && lm.t === 'check') tag = `<div class="stag">${lm.auto ? '⏱ ' : ''}check</div>`;
+      else tag = `<div class="stag">&nbsp;</div>`;
+      const shown = h.shown && h.shown[p] ? `<div class="row" style="gap:2px;justify-content:center;margin-top:2px">${h.shown[p].cards.map((x) => cardHTML(x, 'xs')).join('')}</div>` : '';
+      return `<button class="seat2 ${turn ? 'turn' : ''} ${h.folded[p] ? 'fold' : ''}" style="left:calc(50% + ${c} * (50% - 41px) - 41px);top:calc(50% + ${sn} * (50% - 50px) - 50px)" data-act="modal" data-m="seat" data-v="${esc(p)}" aria-label="${esc(nm(p))} details">
+        <div class="av ${me ? 'me' : ''}">${me ? 'YOU' : esc(initials(p))}${turn ? `<span class="avt"><span data-tmr>${secsLeft() ?? TURN_SECS}</span>s</span>` : ''}${p === h.dealer ? '<span class="avd">D</span>' : ''}</div>
+        <div class="snm">${me ? esc(shortName(p)) : esc(shortName(p))}</div>
+        <div class="sch">${rs(h.behind[p])}</div>${tag}${shown}</button>`;
+    }).join('');
+    let center;
+    if (h.mode === 'online') center = `<div class="row" style="gap:3px;justify-content:center">${boardHTML(h.board, h.game, 'mid', true)}</div>`;
+    else {
+      const say = h.status === 'showdown' ? 'Show your cards!' : ['Deal ' + g.hole + ' cards each', 'Deal the flop (3)', 'Deal the turn (1)', 'Deal the river (' + g.board[3] + ')'][h.street];
+      center = `<div class="small" style="color:#d8efe6">🃏 ${say}</div>`;
     }
-    // change bet
-    if (E.canChange(h, S.me.id) || (isAdmin() && h.lastActor && S.session.players[h.lastActor]?.offline && E.canChange(h, h.lastActor))) {
-      out += `<button class="btn full" data-act="change" style="margin:6px 0">↩︎ Change ${h.lastActor === S.me.id ? 'my' : esc(nm(h.lastActor)) + "'s"} last move</button>`;
-    }
-    if (h.status === 'dealing' || h.status === 'reveal') out += `<div class="card small mute" style="text-align:center">Dealing… (the host's phone deals the cards — keep it open)</div>`;
-    if (h.status === 'betting') out += actionPanel(h);
+    const table = `<div class="oval"><div class="ovfelt"></div>
+      <div class="ovmid"><div class="olbl">POT · ${esc(street)}</div><div class="opot">${rs(pot)}</div>${center}<div class="olbl" style="margin-top:4px">Hand #${h.no} · ${esc(g.short)} · dabba ${esc(shortName(h.dealer))}</div></div>
+      ${seatHTML}</div>`;
+    let out = bar + table;
     if (h.status === 'showdown') out += showdownPicker(h);
+    out += dock(h, actor);
     return out;
+  }
+
+  function dock(h, actor) {
+    const showFor = actor || S.me.id;
+    const cards = h.mode === 'online' ? (cardsOf(showFor) || []) : [];
+    let handName = '';
+    if (cards.length && h.board.length >= 3 && !h.folded[showFor]) handName = E.bestFor(h.game, cards, h.board).name;
+    const label = actor && actor !== S.me.id ? esc(shortName(actor)) + "'s hand" : 'Your hand';
+    let top = h.mode === 'online'
+      ? `<div class="row" style="gap:5px">${cards.length ? cards.map((c) => cardHTML(c, 'dk')).join('') : (h.seats.includes(S.me.id) ? '<span class="small mute">Getting your cards…</span>' : '<span class="small mute">Watching</span>')}
+          <div style="margin-left:6px"><div class="small mute">${label}</div><div style="font-weight:700">${h.folded[showFor] ? 'Folded' : esc(handName || '—')}</div></div>`
+      : `<div class="row" style="gap:5px"><div><div class="small mute">Real cards</div><div style="font-weight:700">${h.folded[S.me.id] ? 'Folded' : 'Check your cards'}</div></div>`;
+    let body = '';
+    const change = E.canChange(h, S.me.id) || (isAdmin() && h.lastActor && S.session.players[h.lastActor]?.offline && E.canChange(h, h.lastActor));
+    if (actor) {
+      const o = E.options(h, actor);
+      const key = h.no + ':' + h.v;
+      if (S.ui.raiseFor !== key) { S.ui.raise = h.currentBet; S.ui.raiseFor = key; }
+      const r = S.ui.raise;
+      const raiseOk = o.canRaise && r > h.currentBet && r <= o.maxTotal;
+      const isAllIn = r === o.roundBet + o.behind;
+      const word = h.currentBet === 0 ? 'Bet' : 'Raise to';
+      top += `<div style="margin-left:auto;text-align:right"><div class="small mute">${o.canRaise ? word : 'You have'}</div><div class="dkamt">${o.canRaise ? rs(r) : rs(o.behind)}</div></div></div>`;
+      if (o.canRaise) body += `<div class="dkchips">${E.CHIPS.slice().reverse().map((c) => `<button class="dchip c${c}" data-act="rz" data-v="${c}">+${c}</button>`).join('')}<button class="dchip cmax" data-act="rz" data-v="${r > h.currentBet ? 'clear' : 'max'}">${r > h.currentBet ? 'Reset' : (h.game === 'allin' ? 'All-in' : 'Max')}</button></div>`;
+      body += `<div class="dkbtns" style="grid-template-columns:repeat(${o.canRaise ? 3 : 2},minmax(0,1fr))">
+        <button class="btn red" data-act="fold">Fold</button>
+        ${o.canCheck ? `<button class="btn" data-act="check">Check</button>` : `<button class="btn" data-act="call">Call ${rs(o.callAmt)}${o.callAmt < o.toCall ? ' (all-in)' : ''}</button>`}
+        ${o.canRaise ? `<button class="btn gold" data-act="raise" ${raiseOk ? '' : 'disabled'}>${raiseOk ? (isAllIn ? 'ALL-IN ' + rs(r) : (word === 'Bet' ? 'Bet ' : 'Raise ') + rs(r)) : (word === 'Bet' ? 'Bet' : 'Raise') + ' ▸ chips'}</button>` : ''}</div>`;
+      if (((S.session.misses || {})[actor] || 0)) body += `<div class="small" style="color:var(--red);text-align:center">Missed last turn — next miss = fold</div>`;
+    } else {
+      const myBehind = h.behind[S.me.id];
+      top += myBehind != null ? `<div style="margin-left:auto;text-align:right"><div class="small mute">You have</div><div class="dkamt">${rs(myBehind)}</div></div></div>` : '</div>';
+      if (h.status === 'betting') {
+        body += `<div class="small mute" style="text-align:center">Waiting for <b style="color:var(--ink)">${esc(nm(h.toAct))}</b></div>`;
+        if (isAdmin()) body += `<button class="btn sm full" data-act="forceMove">⏱ Time's up — auto-move for ${esc(shortName(h.toAct))}</button>`;
+      }
+    }
+    if (change) body += `<button class="btn sm full" style="min-height:32px;padding:4px" data-act="change">↩︎ Change ${h.lastActor === S.me.id ? 'my' : esc(shortName(h.lastActor)) + "'s"} last move</button>`;
+    return `<div class="dock">${top}${body}</div>`;
   }
 
   function seatRow(h, p) {
@@ -1361,7 +1431,21 @@
     const amtPicker = () => `<div class="raiseto" style="margin:10px 0"><div class="v">${rs(S.ui.amt)}</div><button class="btn sm" data-act="amt" data-v="clear">Reset</button></div>
       <div class="row wrapr">${[100, 500, 1000, 2000, 5000].map((a) => `<button class="btn sm" data-act="amt" data-v="${a}">+${a}</button>`).join('')}</div>
       <div class="chips">${E.CHIPS.slice().reverse().map((c) => `<button class="chip c${c}" data-act="amt" data-v="${c}"><span>+${c}</span></button>`).join('')}</div>`;
-    if (m.type === 'recheck') {
+    if (m.type === 'seat') {
+      const h = S.hand, sp = m.pid, s2 = S.session;
+      const loans = E.openLoans(s2.loans).filter((l) => l.lender === sp || l.borrower === sp);
+      const capTxt = h && h.capped && h.capped[sp] ? rs(h.start[sp]) : 'No limit';
+      inner = `<h2>${esc(nm(sp))}${sp === S.me.id ? ' (you)' : ''}</h2>
+        <table class="t" style="margin:8px 0">
+          ${h && h.seats.includes(sp) ? `<tr><td>Behind (can still bet)</td><td><b>${rs(h.behind[sp])}</b></td></tr>
+          <tr><td>In the pot this hand</td><td><b>${rs(h.contrib[sp])}</b></td></tr>
+          <tr><td>This round</td><td>${rs(h.roundBet[sp])}</td></tr>
+          ${h.game === 'allin' ? `<tr><td>All-in limit</td><td>${capTxt}</td></tr>` : ''}` : ''}
+          <tr><td>Total chips (before this hand)</td><td>${rs((s2.stacks || {})[sp] || 0)}</td></tr>
+          <tr><td>Taken from bank</td><td>${rs((s2.issued || {})[sp] || 0)}</td></tr>
+        </table>
+        ${loans.length ? `<div class="small">${loans.map((l) => l.borrower === sp ? `Owes ${esc(nm(l.lender))} ${rs(l.amt)}` : `${esc(nm(l.borrower))} owes them ${rs(l.amt)}`).join('<br>')}</div>` : '<div class="small mute">No loans</div>'}`;
+    } else if (m.type === 'recheck') {
       const n = S.nights.find((x) => x.id === m.pid);
       const ids = n.order.filter((p) => n.players[p]);
       const { rows, forfeits } = finalRows(n, ids, n.players[n.endedBy] ? n.endedBy : null);

@@ -131,3 +131,45 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
 
 .swbox{width:28px;height:28px;border-radius:8px;border:2px solid var(--gold);display:flex;align-items:center;justify-content:center;font-weight:800;flex-shrink:0;color:#fff}
 .swbox.on{background:#1f9d5c;border-color:#1f9d5c}
+
+/* live hand: turn bar, oval table, dock */
+.tbar{display:flex;align-items:center;gap:12px;margin:6px 0 0;padding:9px 14px;border-radius:14px;background:var(--felt);border:1px solid var(--line);color:var(--ink)}
+.tbar.mine{background:linear-gradient(var(--gold),var(--gold2));color:#1c1405;border-color:transparent;animation:pulse 1.4s ease-in-out infinite}
+.tbar .tsec{font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;min-width:44px}
+.tbar .tbig{font-size:15px;font-weight:800;letter-spacing:.5px}
+.tbar .tsub{font-size:12px;opacity:.85}
+.oval{position:relative;height:clamp(330px,50vh,430px);margin:8px -6px 0}
+.ovfelt{position:absolute;left:11%;right:11%;top:11%;bottom:12%;border-radius:200px;background:radial-gradient(ellipse at 50% 40%,#1b6a52,#0f4536 70%);border:6px solid #3b2a14;box-shadow:inset 0 0 40px rgba(0,0,0,.45)}
+.ovmid{position:absolute;left:50%;top:50%;transform:translate(-50%,-52%);width:58%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:3px}
+.olbl{font-size:10px;letter-spacing:.8px;color:#bfe0d3;text-transform:uppercase}
+.opot{font-size:24px;font-weight:800;color:var(--gold);line-height:1}
+.seat2{position:absolute;width:82px;padding:0;border:0;background:none;color:var(--ink);font-family:inherit;text-align:center;cursor:pointer}
+.seat2.fold{opacity:.4}
+.seat2 .av{position:relative;width:42px;height:42px;margin:0 auto;border-radius:50%;background:#2a6b57;border:2px solid #3f8a72;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.seat2 .av.me{background:#1e5f86;border-color:var(--blue);font-size:11px}
+.seat2.turn .av{border:3px solid var(--gold);box-shadow:0 0 0 4px rgba(232,185,74,.35);animation:pulse 1s infinite}
+.seat2 .avt{position:absolute;top:-6px;right:-10px;padding:0 5px;border-radius:8px;background:#7a2b27;color:#fff;font-size:10px;font-weight:800}
+.seat2 .avd{position:absolute;bottom:-4px;left:-8px;padding:0 5px;border-radius:6px;background:var(--ink);color:#111;font-size:10px;font-weight:800}
+.seat2 .snm{font-size:12px;font-weight:700;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat2 .sch{font-size:11px;color:#bfe0d3;font-variant-numeric:tabular-nums}
+.seat2 .spill{display:inline-block;margin-top:2px;padding:1px 8px;border-radius:10px;background:var(--gold);color:#1c1405;font-size:11px;font-weight:800}
+.seat2 .spill.red{background:var(--red);color:#fff}
+.seat2 .stag{font-size:11px;color:#bfe0d3;margin-top:2px}
+.pc.xs{width:20px;height:28px;border-radius:3px}.pc.xs .r,.pc.xs .s{font-size:10px}
+.pc.mid{width:32px;height:46px;border-radius:5px}.pc.mid .r,.pc.mid .s{font-size:14px}
+.pc.side.mid{width:44px;height:22px}
+.pc.dk{width:38px;height:54px;border-radius:6px}.pc.dk .r,.pc.dk .s{font-size:15px}
+.dock{position:sticky;bottom:64px;z-index:4;margin:6px -14px 0;padding:10px 14px;background:var(--felt);border-top:1px solid var(--gold2);border-radius:18px 18px 0 0;display:flex;flex-direction:column;gap:8px;box-shadow:0 -6px 24px rgba(0,0,0,.35)}
+.dkamt{font-size:18px;font-weight:800;color:var(--gold);font-variant-numeric:tabular-nums}
+.dkchips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.dchip{min-height:38px;border-radius:19px;border:0;font-weight:800;font-size:13px;cursor:pointer}
+.dchip.cmax{background:var(--felt3);color:var(--ink);border:1px solid var(--line)}
+.dkbtns{display:grid;gap:8px}
+.dkbtns .btn{min-height:46px;font-size:15px}
+
+.top.compact{padding-top:6px;padding-bottom:4px;gap:6px}
+.top.compact .brand{font-size:16px;white-space:nowrap}
+.top.compact .btn.sm{min-height:30px;padding:3px 8px}
+.top.compact .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.oval{height:clamp(290px,43vh,400px)}
+.dock{gap:7px;padding:9px 14px}
