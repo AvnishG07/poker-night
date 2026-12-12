@@ -512,28 +512,28 @@
    * Final result with the early-leaver rule: anyone who left (or ended the night) while in profit
    * before the minimum hands gives up that profit; it goes to the player who lost the most.
    */
-  function finalRows(s, ids, ender) {
+  /**
+   * Final result. Rule: any player who played fewer than the minimum hands (60 / 45 / 35, by how many
+   * players were at the table at the end) cannot finish in profit — their profit goes to the biggest loser.
+   * Always worked out fresh from the night's chips, so recalculating any number of times gives the same answer.
+   * counts: optional {player: hands played} (e.g. counted from the night's hand history).
+   */
+  function finalRows(s, ids, ender, counts) {
     const rows = E.ledger(s, ids);
     const forfeits = [];
-    const early = (p) => {
+    const atEnd = ids.filter((q) => !s.players[q].left).length || ids.length;
+    const need = minHands(atEnd);
+    const played = (p) => (counts && counts[p] != null ? counts[p] : (counts ? 0 : handsPlayed(s, p)));
+    for (const p of ids) rows[p].hands = played(p);
+    const short = (p) => {
       const pl = s.players[p];
       if (!pl) return false;
       if (pl.earlyProfit) return true;
-      if (pl.left && pl.leftAtHand != null) {
-        // nights played before this rule existed: work it out from when they left
-        const atTable = ids.filter((q) => !s.players[q].left || (s.players[q].leftAtHand || 0) >= pl.leftAtHand).length;
-        const logged = (s.moneyLog || []).filter((e) => (e.t === 'left' || e.t === 'removed') && e.p === p).pop();
-        if (pl.leftAtHand < minHands(atTable) && (!logged || logged.net > 0)) return true;
-      }
-      if (p === ender) {
-        const atEnd = ids.filter((q) => !s.players[q].left).length;
-        return handsPlayed(s, p) < minHands(atEnd);
-      }
-      return false;
+      return played(p) < need;
     };
     let surplus = 0;
     for (const p of ids) {
-      if (rows[p].net > 0 && early(p)) { forfeits.push({ from: p, amt: rows[p].net }); surplus += rows[p].net; rows[p].forfeit = rows[p].net; rows[p].net = 0; }
+      if (rows[p].net > 0 && short(p)) { forfeits.push({ from: p, amt: rows[p].net, hands: played(p), need }); surplus += rows[p].net; rows[p].forfeit = rows[p].net; rows[p].net = 0; }
     }
     if (surplus > 0) {
       const losers = ids.filter((p) => !rows[p].forfeit && rows[p].net < 0).sort((a, b) => rows[a].net - rows[b].net);
@@ -541,12 +541,19 @@
         const to = losers[0];
         rows[to].bonus = surplus; rows[to].net += surplus;
         forfeits.forEach((f) => (f.to = to));
-      } else { // nobody lost: nothing to move
+      } else {
         for (const f of forfeits) { rows[f.from].net += f.amt; delete rows[f.from].forfeit; }
         forfeits.length = 0;
       }
     }
-    return { rows, forfeits };
+    return { rows, forfeits, need };
+  }
+  // Hands each player was dealt into, counted from a night's hand history (each saved hand lists its players).
+  function countsFromHistory(rows) {
+    if (!rows || !rows.length) return null;
+    const c = {};
+    for (const r of rows) for (const p of Object.keys(r.names || r.delta || {})) c[p] = (c[p] || 0) + 1;
+    return c;
   }
   async function endNight() {
     if (!isAdmin() && isPlayer() && !leaveCheck(S.me.id).ok) return;
@@ -1439,11 +1446,11 @@
               <div class="num">${rs(p.amt)}</div></div>`;
           }).join('') : '<div class="small mute">Everyone was square</div>'}</div>`;
       }
-      if (n.final && !n.final.forfeitChecked && (n.adminId === S.me.id || S.store.isOwner)) {
-        h += `<button class="btn gold full" style="margin:6px 0" data-act="recheckNight" data-v="${esc(n.id)}">Re-check this night with the early-leaver rule</button>`;
+      if (n.final && (n.adminId === S.me.id || S.store.isOwner)) {
+        h += `<button class="btn gold full" style="margin:6px 0" data-act="recheckNight" data-v="${esc(n.id)}" ${S.pastHands == null ? 'disabled' : ''}>↻ Recalculate final result</button>`;
       }
       if (n.final && n.final.forfeits && n.final.forfeits.length) {
-        h += `<div class="card small">${n.final.forfeits.map((f) => `↪️ ${esc(pname(f.from))} left early in profit — ${rs(f.amt)} moved to ${esc(pname(f.to))}`).join('<br>')}</div>`;
+        h += `<div class="card small">${n.final.forfeits.map((f) => `↪️ ${esc(pname(f.from))} played ${f.hands != null ? f.hands + ' of ' + f.need + ' minimum hands' : 'under the minimum hands'} — profit ${rs(f.amt)} moved to ${esc(pname(f.to))}`).join('<br>')}</div>`;
       }
       h += `<div class="card"><h3>Hand by hand</h3>${S.pastHands == null ? '<div class="empty">Loading…</div>' : S.pastHands.length ? `<div class="list">${handRows(S.pastHands, pname)}</div>` : '<div class="small mute">No hands were played</div>'}</div>`;
       return h;
@@ -1520,14 +1527,16 @@
     } else if (m.type === 'recheck') {
       const n = S.nights.find((x) => x.id === m.pid);
       const ids = n.order.filter((p) => n.players[p]);
-      const { rows, forfeits } = finalRows(n, ids, n.players[n.endedBy] ? n.endedBy : null);
+      const { rows, forfeits, need } = finalRows(n, ids, null, countsFromHistory(S.pastHands));
       const pname = (p) => (n.players[p] && n.players[p].name) || 'Player';
-      const changes = ids.filter((p) => (n.final.rows[p] ? n.final.rows[p].net : 0) !== rows[p].net);
-      inner = `<h2>Re-check "${esc(n.name)}"</h2>` + (forfeits.length
-        ? `<div class="small" style="margin:8px 0">${forfeits.map((f) => `${esc(pname(f.from))} left early in profit → <b>${rs(f.amt)}</b> goes to <b>${esc(pname(f.to))}</b> (lost the most)`).join('<br>')}</div>
-           <table class="t"><tr><th>Player</th><th>Before</th><th>After</th></tr>${changes.map((p) => `<tr><td>${esc(pname(p))}</td><td>${sgn(n.final.rows[p].net)}</td><td><b>${sgn(rows[p].net)}</b></td></tr>`).join('')}</table>
-           <button class="btn gold full" style="margin-top:12px" data-act="doRecheck" data-v="${esc(n.id)}">Save the corrected result</button>`
-        : `<div style="margin:10px 0">Nobody left early in profit — this night's result stays the same.</div><button class="btn full" data-act="doRecheck" data-v="${esc(n.id)}">OK, mark as checked</button>`);
+      inner = `<h2>Recalculate "${esc(n.name)}"</h2>
+        <div class="small mute" style="margin:4px 0 8px">Rule: a player who played fewer than <b>${need}</b> hands can't finish in profit; that profit goes to the biggest loser. Worked out fresh each time.</div>
+        <table class="t"><tr><th>Player</th><th>Hands</th><th>Now</th><th>New</th></tr>${ids.map((p) => {
+          const before = n.final.rows[p] ? n.final.rows[p].net : 0, after = rows[p].net;
+          return `<tr><td>${esc(pname(p))}</td><td style="${rows[p].hands < need ? 'color:var(--gold)' : ''}">${rows[p].hands}</td><td>${sgn(before)}</td><td><b class="${after !== before ? 'pos' : ''}">${sgn(after)}</b></td></tr>`;
+        }).join('')}</table>
+        ${forfeits.length ? `<div class="small" style="margin:8px 0">${forfeits.map((f) => `${esc(pname(f.from))} (${f.hands} hands) → ${rs(f.amt)} to <b>${esc(pname(f.to))}</b>`).join('<br>')}</div>` : '<div class="small" style="margin:8px 0">Nobody under the minimum finished in profit.</div>'}
+        <button class="btn gold full" data-act="doRecheck" data-v="${esc(n.id)}">Save this result</button>`;
     } else if (m.type === 'remove') {
       const inHand = handLive() && S.hand.seats.includes(m.pid) && !S.hand.folded[m.pid];
       inner = `<h2>Remove ${esc(nm(m.pid))} from the night?</h2><div class="small mute" style="margin-bottom:12px">They won't be dealt any more hands. Their chips and loans stay in tonight's settlement.${inHand ? ' <b>They are in the current hand and will fold now</b> — chips already in the pot stay there.' : ''} This can't be undone.</div>
@@ -1656,8 +1665,9 @@
         await mutate('sessions/' + v, (n) => {
           if (!n || !n.final) return false;
           const ids = n.order.filter((p) => n.players[p]);
-          const { rows, forfeits } = finalRows(n, ids, n.players[n.endedBy] ? n.endedBy : null);
-          n.final = { ...n.final, rows, forfeits, pays: E.settleUp(rows), forfeitChecked: true, recheckedAt: Date.now() };
+          const { rows, forfeits } = finalRows(n, ids, null, countsFromHistory(S.pastHands));
+          const keep = n.final.splitwise || {};
+          n.final = { ...n.final, rows, forfeits, pays: E.settleUp(rows), forfeitChecked: true, recheckedAt: Date.now(), splitwise: keep };
         });
         S.ui.modal = null; toast('Night result updated'); render();
       });
