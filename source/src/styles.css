@@ -173,3 +173,15 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
 .top.compact .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
 .oval{height:clamp(290px,43vh,400px)}
 .dock{gap:7px;padding:9px 14px}
+
+/* bigger table cards (scale with screen width) */
+.oval{--cw:clamp(38px,10vw,56px)}
+.ovmid{width:calc(100% - 150px);min-width:200px}
+.seat2{width:76px}
+.pc.mid{width:var(--cw);height:calc(var(--cw)*1.42);border-radius:6px}
+.pc.mid .r,.pc.mid .s{font-size:calc(var(--cw)*.44)}
+.pc.side.mid{width:calc(var(--cw)*1.32);height:calc(var(--cw)*.7);gap:3px}
+.pc.side.mid .r,.pc.side.mid .s{font-size:calc(var(--cw)*.36)}
+.rivercol{gap:3px;margin-left:2px}
+.pc.dk{width:44px;height:62px}.pc.dk .r,.pc.dk .s{font-size:18px}
+.top.compact .gameinfo{font-size:11px;line-height:1.25;text-align:right;max-width:46%}

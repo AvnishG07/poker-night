@@ -142,9 +142,9 @@
     const session = {
       id: sid, name, createdAt: Date.now(), adminId: me, status: 'open',
       players: { [me]: { name: S.ui.nick || S.me.name || 'Host', uid: me, offline: false, joinedAt: Date.now() } },
-      order: [me], requests: {}, bankId: null, issued: {}, stacks: {}, loans: [], caps: {},
+      order: [me], requests: {}, bankId: null, issued: { [me]: 2000 }, stacks: { [me]: 2000 }, loans: [], caps: {},
       settings: { game: 'holdem', mode: S.ui.newMode === 'online' ? 'online' : 'physical', limitStructure: 'f300', lastLimit: 300, maxHoldem: 1000, maxVariation: 700 },
-      handNo: 0, appliedHand: 0, lastDealer: null, moneyLog: [],
+      handNo: 0, appliedHand: 0, lastDealer: null, moneyLog: [{ t: 'issue', p: me, a: 2000, auto: true, ts: Date.now(), by: me }],
     };
     await S.store.set('sessions/' + sid, session);
     let won = false;
@@ -179,6 +179,7 @@
       if (yes && !s.players[uid]) {
         s.players[uid] = { name: r.name, uid, offline: false, joinedAt: Date.now() };
         s.order.push(uid);
+        autoTopUp(s, [uid]); // chips from the bank straight away
       }
     });
   }
@@ -213,6 +214,7 @@
     await mutateSession((s) => {
       s.players[pid] = { name: n.slice(0, 24), uid: null, offline: true, joinedAt: Date.now() };
       s.order.push(pid);
+      autoTopUp(s, [pid]);
     });
     S.ui.offName = '';
   }
@@ -906,7 +908,7 @@
 
     const compact = S.tab === 'table' && handLive();
     const top = compact
-      ? `<div class="top compact"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button><button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button><div class="sub">${esc(S.session.name)}</div></div>`
+      ? `<div class="top compact"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button><button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button><div class="sub gameinfo">${gameInfo(S.hand)}</div></div>`
       : `<div class="top"><div class="brand">♠ Poker <b>Night</b></div><button class="btn sm ghost" data-act="sound" title="Turn alerts">${soundOn ? '🔊' : '🔇'}</button>${S.sid ? '<button class="btn sm ghost" data-act="refresh" title="Refresh table">↻</button>' : ''}<div class="sub">${S.session && S.session.status === 'open' ? esc(S.session.name) + ' · ' + (S.session.settings.mode === 'online' ? 'online' : 'real cards') + '<br>' + hostLine(S.session) + '<br>' : ''}${esc(S.me.name || '')}${S.session && isAdmin() ? ' · admin' : ''}</div></div>`;
     const showNav = S.session && S.session.status === 'open' && (isPlayer() || isAdmin());
     const unread = S.chat.length && S.chat[S.chat.length - 1].ts > S.lastSeenChat && S.tab !== 'chat' && S.chat[S.chat.length - 1].by !== S.me.id;
@@ -983,7 +985,7 @@
     if (!handActive || h.status === 'done') {
       if (handActive && h.status === 'done') out += resultCard(h);
       out += setupCard();
-      if (!s.bankId) out += `<div class="banner">No bank yet. ${isAdmin() ? 'Go to <b>Players</b> → pick the bank randomly.' : 'The host will pick one.'}</div>`;
+
       out += seatsPreview();
       return out;
     }
@@ -1005,6 +1007,13 @@
     return (a[0] + (b[0] || a[1] || '')).toUpperCase();
   };
   function lastMove(h, p) { return [...h.log].reverse().find((e) => e.p === p && e.t !== 'dabba' && e.s === h.street); }
+  // e.g. "Variation · 100-100-100-400 · max ₹700" or "Hold'em · 5 cards · max ₹1,000"
+  function gameInfo(h) {
+    if (!h) return '';
+    const pat = h.limits ? h.limits.join('-') : '5 cards';
+    const name = h.game === 'limit' ? 'Variation' : E.GAMES[h.game].short;
+    return `<b style="color:var(--gold)">${esc(name)} · ${pat}</b>${h.handMax ? '<br>max ' + rs(h.handMax) + '/hand' : ''}`;
+  }
   function liveTable(h) {
     const g = E.GAMES[h.game];
     const pot = E.potTotal(h);
@@ -1042,13 +1051,13 @@
       else if (lm && lm.t === 'check') tag = `<div class="stag">${lm.auto ? '⏱ ' : ''}check</div>`;
       else tag = `<div class="stag">&nbsp;</div>`;
       const shown = h.shown && h.shown[p] ? `<div class="row" style="gap:2px;justify-content:center;margin-top:2px">${h.shown[p].cards.map((x) => cardHTML(x, 'xs')).join('')}</div>` : '';
-      return `<button class="seat2 ${turn ? 'turn' : ''} ${h.folded[p] ? 'fold' : ''}" style="left:calc(50% + ${c} * (50% - 41px) - 41px);top:calc(50% + ${sn} * (50% - 50px) - 50px)" data-act="modal" data-m="seat" data-v="${esc(p)}" aria-label="${esc(nm(p))} details">
+      return `<button class="seat2 ${turn ? 'turn' : ''} ${h.folded[p] ? 'fold' : ''}" style="left:calc(50% + ${c} * (50% - 38px) - 38px);top:calc(50% + ${sn} * (50% - 50px) - 50px)" data-act="modal" data-m="seat" data-v="${esc(p)}" aria-label="${esc(nm(p))} details">
         <div class="av ${me ? 'me' : ''}">${me ? 'YOU' : esc(initials(p))}${turn ? `<span class="avt"><span data-tmr>${secsLeft() ?? TURN_SECS}</span>s</span>` : ''}${p === h.dealer ? '<span class="avd">D</span>' : ''}</div>
         <div class="snm">${me ? esc(shortName(p)) : esc(shortName(p))}</div>
         <div class="sch">${rs(h.behind[p])}</div>${tag}${shown}</button>`;
     }).join('');
     let center;
-    if (h.mode === 'online') center = `<div class="row" style="gap:3px;justify-content:center">${boardHTML(h.board, h.game, 'mid', true)}</div>`;
+    if (h.mode === 'online') center = `<div class="row" style="gap:2px;justify-content:center;flex-wrap:nowrap">${boardHTML(h.board, h.game, 'mid', true)}</div>`;
     else {
       const say = h.status === 'showdown' ? 'Show your cards!' : ['Deal ' + g.hole + ' cards each', 'Deal the flop (3)', 'Deal the turn (1)', 'Deal the river (' + g.board[3] + ')'][h.street];
       center = `<div class="small" style="color:#d8efe6">🃏 ${say}</div>`;
@@ -1289,9 +1298,7 @@
         <div class="row"><input class="in grow" type="number" inputmode="numeric" step="10" min="100" data-bind="maxHoldem" value="${esc(S.ui.maxHoldem != null ? S.ui.maxHoldem : (st.maxHoldem || 1000))}"></div>
         <button class="btn gold full" style="margin-top:10px" data-act="saveMax">Save max per hand</button></div>`;
     }
-    h += `<div class="card"><h3>Bank</h3>${s.bankId
-      ? `<div class="row"><div class="grow"><b style="font-size:18px">🏦 ${esc(nm(s.bankId))}</b><div class="small mute">Lends chips to everyone tonight</div></div></div>`
-      : (isAdmin() ? `<div class="small mute" style="margin-bottom:8px">Picked at random. Last night's bank can't be bank again.</div><button class="btn gold full" data-act="pickBank">🎲 Pick bank randomly</button>` : `<div class="mute">Not chosen yet</div>`)}</div>`;
+    h += `<div class="card small mute" style="padding:10px 14px">🏦 Bank is automatic: everyone gets ${rs(TOPUP_AMT)} on joining, and another ${rs(TOPUP_AMT)} whenever they drop below ${rs(TOPUP_BELOW)}.</div>`;
     // Requests
     const reqs = Object.entries(s.requests || {});
     if (isAdmin() && reqs.length) {
