@@ -185,3 +185,10 @@ table.t td{padding:8px 4px;text-align:right;border-bottom:1px solid rgba(255,255
 .rivercol{gap:3px;margin-left:2px}
 .pc.dk{width:44px;height:62px}.pc.dk .r,.pc.dk .s{font-size:18px}
 .top.compact .gameinfo{font-size:11px;line-height:1.25;text-align:right;max-width:46%}
+
+/* chat: keyboard open */
+.msgs{max-height:calc(var(--vvh,100vh) - 250px)}
+body.kb .nav,body.kb .wa-strip,body.kb .banner{display:none}
+body.kb #app{padding-bottom:0}
+body.kb .composer{bottom:0}
+body.kb .msgs{max-height:calc(var(--vvh,100vh) - 170px)}

@@ -22,6 +22,7 @@
   const handPath = () => 'sessions/' + S.sid + '/live/hand';
   const secretPath = () => 'sessions/' + S.sid + '/secret/hand';
   const holePath = (pid) => 'sessions/' + S.sid + '/holes/' + pid;
+  const boardPath = (st) => 'sessions/' + S.sid + '/board/s' + st;
   const split = () => !!(S.store && S.store.splitSecrets);
   // Hidden cards: the deck lives only where the host's phone can read it.
   function strip(h) {
@@ -42,8 +43,10 @@
     const h = S.hand;
     if (!h || h.mode !== 'online') return null;
     if (!split()) return E.myHole(h, pid);
-    if (isAdmin() && S.secret && S.secret.no === h.no) return E.myHole(attach(h, S.secret), pid);
     if (pid === S.me.id && S.myHole && S.myHole.no === h.no) return S.myHole.cards;
+    const o = (S.offHoles || {})[pid];
+    if (o && o.no === h.no) return o.cards;
+    if (pid !== S.me.id && isAdmin() && S.session.players[pid] && S.session.players[pid].offline) fetchOffHole(pid, h.no);
     return null;
   }
   const isAdmin = () => !!S.session && (S.session.adminId === S.me.id || S.store.isOwner);
@@ -196,13 +199,10 @@
     });
     await mutate(handPath(), (h) => (h && JSON.stringify(h).includes(oldId) ? swap(h) : false));
     if (split() && isAdmin()) {
-      const sec = await S.store.get(secretPath());
       const h = await S.store.get(handPath());
-      if (sec && h && sec.no === h.no && h.seats.includes(newId)) {
-        const all = E.unseal(sec.secret, sec.key);
-        const fixed = { ...all, holes: swap(all.holes) };
-        await S.store.set(secretPath(), { ...sec, secret: E.seal(fixed, sec.key) });
-        await S.store.set(holePath(newId), { uid: newId, cards: fixed.holes[newId], no: h.no });
+      const old = await S.store.get(holePath(oldId)).catch(() => null);
+      if (h && old && old.no === h.no && h.seats.includes(newId)) {
+        await S.store.set(holePath(newId), { uid: newId, pid: newId, cards: old.cards, no: h.no });
       }
     }
     toast('Linked — ' + nm(newId) + ' is back in their seat');
@@ -348,13 +348,13 @@
   /* ---------- hand lifecycle ---------- */
   // Online cards: only the admin's phone may hold the deck, so a dealer who isn't
   // admin sends a "please deal" request and the admin's phone deals it.
-  async function requestDeal() {
-    if (S.session.settings.mode === 'online' && split() && !isAdmin()) {
-      await mutateSession((s) => { s.dealRequest = { by: S.me.id, at: Date.now(), forHand: (s.handNo || 0) + 1 }; });
-      toast('Dealing… (via host\'s phone)');
-      return;
-    }
-    await dealHand();
+  async function requestDeal() { await dealHand(); }
+  // Offline players' cards: only the admin plays for them, so only the admin reads these.
+  const offFetching = {};
+  async function fetchOffHole(pid, no) {
+    if (offFetching[pid] === no) return;
+    offFetching[pid] = no;
+    try { const d = await S.store.get(holePath(pid)); if (d && d.no === no) { S.offHoles = { ...(S.offHoles || {}), [pid]: d }; render(); } } catch (e) {}
   }
   let dealingNow = false;
   async function dealHand() {
@@ -393,11 +393,18 @@
     if (topped.length) toast('🏦 Auto top-up ' + rs(TOPUP_AMT) + ': ' + topped.map((p) => nm(p)).join(', '));
     try {
       if (split() && hand.mode === 'online') {
-        await S.store.set(secretPath(), { secret: hand.secret, key: hand.key, no: hand.no });
+        // The deck is split into sealed pieces: each player's own cards, and one piece per table round.
+        // Firebase only opens a round's cards once the game reaches that round, so ANY phone can deal them.
         const sec = E.unseal(hand.secret, hand.key);
-        await Promise.all(hand.seats.map((p) => S.store.set(holePath(p), {
-          uid: S.session.players[p] && !S.session.players[p].offline ? p : 'host', cards: sec.holes[p], no: hand.no,
-        })));
+        const g = E.GAMES[hand.game];
+        const deck = sec.deck.slice();
+        const pieces = [1, 2, 3].map((st) => ({ st, cards: deck.splice(0, g.board[st]) }));
+        await Promise.all([
+          ...hand.seats.map((p) => S.store.set(holePath(p), {
+            uid: S.session.players[p] && !S.session.players[p].offline ? p : 'host', pid: p, cards: sec.holes[p], no: hand.no,
+          })),
+          ...pieces.map((x) => S.store.set(boardPath(x.st), { no: hand.no, street: x.st, cards: x.cards })),
+        ]);
       }
       hand.turnAt = Date.now(); hand.turnTo = hand.toAct;
       await S.store.set(handPath(), strip(hand));
@@ -413,7 +420,7 @@
   async function handAction(fn, opts) {
     let after;
     const seenV = S.hand && S.hand.v;
-    const useSecret = split() && isAdmin() && S.hand && S.hand.mode === 'online';
+    const useSecret = false; // the deck is no longer kept on one phone
     const sec = useSecret ? await S.store.get(secretPath()) : null;
     const step = (h) => {
       if (!h) throw new Error('No hand running');
@@ -433,11 +440,36 @@
     if (after && after.status === 'done') await applyResult(after);
   }
   let resuming = false;
+  // Any phone can deal the next table cards or finish a showdown once the game reaches that point.
   async function hostResume() {
     if (resuming) return;
     resuming = true;
-    try { await handAction((h) => E.resume(h), { ignoreV: true }); }
-    finally { resuming = false; }
+    try {
+      const h = await S.store.get(handPath());
+      if (!h || (h.status !== 'dealing' && h.status !== 'reveal')) return;
+      const g = E.GAMES[h.game];
+      const pieces = await Promise.all([1, 2, 3].filter((st) => st <= h.street).map((st) => S.store.get(boardPath(st))));
+      const board = [];
+      for (const pc of pieces) { if (!pc || pc.no !== h.no) throw new Error('Cards not ready yet'); board.push(...pc.cards); }
+      const holes = {};
+      if (h.status === 'reveal') {
+        for (const p of h.seats.filter((q) => !h.folded[q])) {
+          const d = await S.store.get(holePath(p));
+          if (!d || d.no !== h.no) throw new Error('Cards not ready yet');
+          holes[p] = d.cards;
+        }
+      }
+      await handAction((cur) => {
+        if (cur.no !== h.no || cur.v !== h.v) throw new Error('skip');
+        const x = JSON.parse(JSON.stringify(cur));
+        x.board = board.slice(0, g.board.slice(1, x.street + 1).reduce((a, b) => a + b, 0));
+        x.owed = 0;
+        x.key = 'k' + x.no; x.secret = E.seal({ deck: [], holes }, x.key);
+        return E.resume(x);
+      }, { ignoreV: true });
+    } catch (e) {
+      if (e.message !== 'skip') { console.warn(e); setTimeout(() => { resuming = false; run(hostResume); }, 1500); }
+    } finally { resuming = false; }
   }
   let holeFetch = null;
   async function fetchMyHole(no) {
@@ -734,10 +766,6 @@
           catch (e) { await mutateSession((s) => { s.dealRequest = null; }); throw e; }
         }).finally(() => { dealingNow = false; }), 200);
       }
-      if (d && split() && !S.secretSub && (d.adminId === S.me.id || S.store.isOwner)) {
-        S.secretSub = S.store.onDoc('sessions/' + sid + '/secret/hand', (x) => { S.secret = x; render(); }, () => {});
-        S.unsub.push(S.secretSub);
-      }
       render();
     }, onErr));
     S.unsub.push(S.store.onDoc('sessions/' + sid + '/live/hand', onHand, onErr));
@@ -772,10 +800,11 @@
       if (nowActor && (nowActor !== wasActor || prevKey !== d.no + ':' + d.toAct)) notifyTurn(nowActor);
       // Fallback: if a finished hand wasn't settled (someone's phone dropped), the admin settles it.
       if (needMyHole()) fetchMyHole(d.no);
-      if (d && split() && isAdmin() && (d.status === 'dealing' || d.status === 'reveal')) setTimeout(() => run(hostResume), 300);
+      // Any phone moves the game on — nobody's phone (not even the admin's) has to stay open.
+      if (d && split() && (d.status === 'dealing' || d.status === 'reveal')) setTimeout(() => run(hostResume), 200 + Math.random() * 600);
       clearTimeout(S.applyTimer);
-      if (d && d.status === 'done' && S.session && (S.session.appliedHand || 0) < d.no && isAdmin()) {
-        S.applyTimer = setTimeout(() => run(() => applyResult(d)), 2500);
+      if (d && d.status === 'done' && S.session && (S.session.appliedHand || 0) < d.no) {
+        S.applyTimer = setTimeout(() => run(() => applyResult(d)), 1500 + Math.random() * 2500);
       }
       render();
   }
@@ -832,7 +861,8 @@
     if (t <= 10 && !ts.warned && actorPid()) { ts.warned = true; beep(); }
     const over = (Date.now() - ts.at) / 1000;
     // The admin's phone enforces at 30s; any other phone steps in at 45s if the admin's phone is away.
-    if (!ts.fired && ((isAdmin() && over >= TURN_SECS) || over >= TURN_SECS + 15)) {
+    if (ts.jitter == null) ts.jitter = Math.random() * 2;
+    if (!ts.fired && over >= TURN_SECS + ts.jitter) { // every phone watches the clock, so the game never waits for one phone
       ts.fired = true;
       timeoutTurn(ts.key, ts.p).catch((e) => console.warn(e)).finally(() => {
         // Still the same turn after trying? Fetch a fresh copy of the table and try again in 3 seconds.
@@ -1501,7 +1531,7 @@
 
   function settleView() {
     const s = S.session;
-    const { rows } = finalRows(s, pids(), null);
+    const rows = E.ledger(s, pids()); // plain running totals; the minimum-hands adjustment happens only when the night ends
     const pays = E.settleUp(rows);
     let h = `<div class="card"><h3>Where everyone stands</h3>${finalTable(rows, s.players)}
       <div class="small mute" style="margin-top:8px">Net = chips now − taken from bank − borrowed + lent.</div></div>`;
@@ -1701,6 +1731,22 @@
     if (S.nightsUnsub) { try { S.nightsUnsub(); } catch (e) {} }
     S.nightsUnsub = S.store.onQuery('sessions', { orderBy: 'createdAt', dir: 'desc', limit: S.nightsLimit }, (rows) => { S.nights = rows; render(); }, onErr);
   }
+
+  /* ---------- chat with the phone keyboard open ---------- */
+  function fitViewport() {
+    const vv = window.visualViewport;
+    const hgt = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty('--vvh', hgt + 'px');
+    if (document.body.classList.contains('kb')) {
+      const m = document.querySelector('.msgs'); if (m) m.scrollTop = m.scrollHeight;
+      const c = document.querySelector('.composer'); if (c) c.scrollIntoView({ block: 'end' });
+    }
+  }
+  if (window.visualViewport) { visualViewport.addEventListener('resize', fitViewport); visualViewport.addEventListener('scroll', fitViewport); }
+  window.addEventListener('resize', fitViewport);
+  document.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.bind === 'chat') { document.body.classList.add('kb'); setTimeout(fitViewport, 300); } });
+  document.addEventListener('focusout', (e) => { if (e.target.dataset && e.target.dataset.bind === 'chat') setTimeout(() => { if (!(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.bind === 'chat')) document.body.classList.remove('kb'); }, 150); });
+  fitViewport();
 
   /* ---------- boot ---------- */
   (async function boot() {
